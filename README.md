@@ -25,6 +25,19 @@ After that Nightglass finds its own updates.
 | ![The Wave theme](docs/wave.jpg) | ![The Coast theme](docs/coast.jpg) |
 | ![The Bloom theme](docs/bloom.jpg) | ![The 3D ring](docs/ring.jpg) |
 
+## Works with Kitsune UI
+
+![Nightglass on a Kitsune UI desktop, both showing the same cover and lyrics](docs/kitsune.jpg)
+
+[Kitsune UI](https://github.com/maddreer/Dynamio-Install) is a whole new desktop for Windows 10 and 11, by the same
+maker. It shows what Nightglass plays, with the cover and live lyrics, right on the desktop. Turn on **Match Kitsune UI**
+in Nightglass's settings and the player wears the desktop's style, glass and colours, and changes along with it.
+
+**[Get Kitsune UI](https://github.com/maddreer/Dynamio-Install#download)**. Windows Defender flags it, so read the
+install notes on its page first. Nightglass works fine without it.
+
+## Good to know
+
 Nightglass is unofficial and not affiliated with TIDAL. It needs a paid TIDAL subscription, streams
 only, and uses TIDAL's private API, so TIDAL could stop it working at any time.
 
