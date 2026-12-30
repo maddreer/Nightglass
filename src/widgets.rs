@@ -3,7 +3,7 @@
 
 use egui::{Align, Color32, Layout, Rect, Response, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
-use crate::skin::{Button, skin};
+use crate::skin::{Button, Track, skin};
 use crate::theme::{GOLD, Icon, TEAL, bold, medium, p, semibold};
 use crate::tidal::Quality;
 
@@ -140,21 +140,44 @@ pub fn bar(ui: &mut Ui, value: &mut f64, max: f64, width: f32, enabled: bool) ->
         response.mark_changed();
     }
     let active = enabled && (response.hovered() || response.dragged());
-    let track = Rect::from_center_size(rect.center(), vec2(width, 4.0));
+    let style = skin();
+    let thick = match style.track {
+        Track::Line => 4.0,
+        Track::Split => 6.0,
+        Track::Thick => 8.0,
+    };
+    let track = Rect::from_center_size(rect.center(), vec2(width, thick));
     let x = track.left() + track.width() * (*value / max.max(1e-9)).clamp(0.0, 1.0) as f32;
-    ui.painter().rect_filled(track, 2.0, p().surface_hover);
-    let done = Rect::from_min_max(track.min, pos2(x, track.max.y));
-    if skin().plain() {
-        ui.painter().rect_filled(done, 2.0, if active { p().text } else { p().secondary });
-    } else if p().accent == p().accent2 {
-        ui.painter().rect_filled(done, 2.0, p().accent);
+    let round = thick / 2.0;
+    // From one of the theme's lights to the other, over the whole length.
+    let end = p().accent.lerp_to_gamma(p().accent2, (x - track.left()) / track.width().max(1.0));
+    let fill = |done: Rect| {
+        if style.plain() {
+            ui.painter().rect_filled(done, round, if active { p().text } else { p().secondary });
+        } else if p().accent == p().accent2 {
+            ui.painter().rect_filled(done, round, p().accent);
+        } else if done.width() > 0.5 {
+            ui.painter().add(blend(done, round, p().accent, end, vec2(1.0, 0.0)));
+        }
+    };
+    if style.track == Track::Split {
+        // Two pieces, and an upright handle in the gap between them.
+        let (left, right) = (x - 6.0, x + 6.0);
+        if left > track.left() + 1.0 {
+            fill(Rect::from_min_max(track.min, pos2(left, track.max.y)));
+        }
+        if right < track.right() - 1.0 {
+            ui.painter().rect_filled(Rect::from_min_max(pos2(right, track.min.y), track.max), round, p().surface_active);
+        }
+        let tall = if active { 16.0 } else { 14.0 };
+        let handle = pos2(x.clamp(track.left() + 2.0, track.right() - 2.0), track.center().y);
+        ui.painter().rect_filled(Rect::from_center_size(handle, vec2(4.0, tall)), 2.0, if active { p().text } else { end });
     } else {
-        // From one of the theme's lights to the other, over the whole length.
-        let end = p().accent.lerp_to_gamma(p().accent2, done.width() / track.width().max(1.0));
-        ui.painter().add(egui::Shape::gradient_rect(done, egui::Direction::LeftToRight, [p().accent, end]));
-    }
-    if active {
-        ui.painter().circle_filled(pos2(x, track.center().y), 6.0, p().text);
+        ui.painter().rect_filled(track, round, p().surface_hover);
+        fill(Rect::from_min_max(track.min, pos2(x.max(track.left() + if style.track == Track::Thick { thick } else { 0.0 }), track.max.y)));
+        if active {
+            ui.painter().circle_filled(pos2(x, track.center().y), 6.0, p().text);
+        }
     }
     if enabled { clickable(response) } else { response }
 }
@@ -167,8 +190,7 @@ pub fn nav_item(ui: &mut Ui, icon: Icon, text: &str, selected: bool) -> Response
     }
     let lit = selected || response.hovered();
     if lit {
-        let round = if skin().plain() { 8.0 } else { (skin().radius * 0.6).clamp(8.0, 17.0) };
-        ui.painter().rect_filled(rect, round, if selected { p().surface_hover } else { p().surface });
+        ui.painter().rect_filled(rect, skin().row, if selected { p().surface_hover } else { p().surface });
     }
     let color = if lit { p().text } else { p().secondary };
     let ink = if selected && !skin().plain() { p().accent } else { color };
@@ -256,6 +278,41 @@ impl Tide {
     }
 }
 
+/// A round-cornered shape whose colour runs from `one` to `two` along `way`.
+fn blend(rect: Rect, round: f32, one: Color32, two: Color32, way: Vec2) -> egui::Shape {
+    let round = round.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let along = |at: egui::Pos2| {
+        let part = (at - rect.min) / rect.size();
+        one.lerp_to_gamma(two, ((part.x * way.x + part.y * way.y) / (way.x + way.y)).clamp(0.0, 1.0))
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), along(rect.center()));
+    // The edge, and the same half a point further out and clear, which smooths it.
+    const STEPS: usize = 12;
+    for corner in 0..4 {
+        let middle = [
+            rect.right_bottom() - Vec2::splat(round),
+            rect.left_bottom() + vec2(round, -round),
+            rect.min + Vec2::splat(round),
+            rect.right_top() + vec2(-round, round),
+        ][corner];
+        for step in 0..=STEPS {
+            let out = Vec2::angled((corner as f32 + step as f32 / STEPS as f32) * std::f32::consts::FRAC_PI_2);
+            let color = along(middle + out * round);
+            mesh.colored_vertex(middle + out * (round - 0.3), color);
+            mesh.colored_vertex(middle + out * (round + 0.5), Color32::TRANSPARENT);
+        }
+    }
+    let count = 4 * (STEPS as u32 + 1);
+    for i in 0..count {
+        let (a, b) = (1 + 2 * i, 1 + 2 * ((i + 1) % count));
+        mesh.add_triangle(0, a, b);
+        mesh.add_triangle(a, a + 1, b);
+        mesh.add_triangle(b, a + 1, b + 1);
+    }
+    egui::Shape::mesh(mesh)
+}
+
 /// The sorted column's small arrow, pointing up or down.
 pub fn arrow(ui: &Ui, c: egui::Pos2, up: bool) {
     let (tip, base) = if up { (-3.0, 2.0) } else { (3.0, -2.0) };
@@ -270,7 +327,15 @@ pub fn play_disc(ui: &Ui, center: egui::Pos2, radius: f32, hovered: bool, icon: 
     let (radius, fill) =
         if hovered { (radius + 1.0, base.lerp_to_gamma(if style.plain() { p().window } else { Color32::WHITE }, 0.15)) } else { (radius, base) };
     match style.button {
-        Button::Round => _ = ui.painter().circle_filled(center, radius, fill),
+        Button::Round if style.plain() || p().accent == p().accent2 => _ = ui.painter().circle_filled(center, radius, fill),
+        Button::Round | Button::Soft => {
+            // Square with soft corners while it plays.
+            let round = if style.button == Button::Soft && icon == Icon::Pause { radius * 0.62 } else { radius };
+            let light = |c: Color32| if hovered { c.lerp_to_gamma(Color32::WHITE, 0.18) } else { c };
+            // Cards has a white one.
+            let (one, two) = if style.look == crate::skin::Look::Cards { (p().text, p().text) } else { (light(p().accent), light(p().accent2)) };
+            ui.painter().add(blend(Rect::from_center_size(center, Vec2::splat(radius * 2.0)), round, one, two, vec2(1.0, 1.0)));
+        }
         Button::Pill => _ = ui.painter().rect_filled(Rect::from_center_size(center, vec2(radius * 2.5, radius * 1.9)), radius * 0.62, fill),
         Button::Flower => {
             let petals = |i: usize| {

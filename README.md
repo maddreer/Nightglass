@@ -10,7 +10,7 @@ After that Nightglass finds its own updates.
 
 - Lossless FLAC up to 24-bit/192 kHz, as your TIDAL plan allows
 - Eight visualizers with floor reflections in 3D, in four colour modes; F11 fills the screen
-- Eight themes with real bending glass over your wallpaper, and a switch to match [Kitsune UI](https://github.com/maddreer/Dynamio-Install)
+- Eight themes with real bending glass over your wallpaper or whatever is behind the window, and a switch to match [Kitsune UI](https://github.com/maddreer/Dynamio-Install)
 - Your library, search, playlists, queue, radio and synced lyrics
 - Discord status, Last.fm, media keys and the system's media controls
 - One small program: no browser or Electron inside

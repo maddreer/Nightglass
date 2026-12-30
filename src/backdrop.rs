@@ -17,17 +17,18 @@ pub struct Order {
     /// The look and colour of the landscape, which also stands in for a picture that can't be had.
     pub look: Look,
     pub accent: Color32,
-    /// The glass: its blur (sigma, in points), its colour and how much of it.
+    /// The glass's blur (sigma, in points).
     pub blur: f32,
-    pub veil: Color32,
-    pub tint: f32,
     /// Points to pixels on the screen.
     pub scale: f32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum From {
     Scene,
+    /// The screen behind the window, which `through` sees to.
+    Through,
     /// A picture spread over the window.
     Picture(PathBuf),
     /// The desktop as Kitsune UI keeps it for glass, and where on the screen it is wanted. `veiled`:
@@ -50,11 +51,13 @@ pub enum From {
 pub struct Picture {
     pub width: usize,
     pub height: usize,
-    /// As it is, and through the glass. RGBA.
+    /// As it is, and blurred. RGBA.
     pub clear: Vec<u8>,
     pub soft: Vec<u8>,
     /// The part of the screen it shows, in pixels. None: it is spread over the window.
     pub at: Option<[i32; 4]>,
+    /// The glass's colour is in it already.
+    pub veiled: bool,
 }
 
 type Pixels = Vec<[u8; 3]>;
@@ -63,24 +66,38 @@ pub fn make(order: &Order) -> Picture {
     let (width, height, clear, at, veiled) = source(order);
     // How many of its own pixels make a point.
     let dense = at.map_or(width as f32 / 1500.0, |[_, _, w, _]| width as f32 / w as f32 * order.scale);
+    // A sheet has been through some blur already.
+    let blur = if veiled.is_some() { (order.blur - 4.0).max(0.0) } else { order.blur };
+    finish(width, height, clear, at, blur * dense, veiled == Some(true))
+}
+
+/// What is on the screen (BGRA, `w` x `h`) as a picture for glass over other windows: their words
+/// would be as sharp as the ones on it, so it is never quite clear.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn from_screen(pixels: &[u8], w: usize, h: usize, at: [i32; 4], order: &Order) -> Picture {
+    let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut half = Vec::with_capacity(hw * hh);
+    for y in 0..hh {
+        for x in 0..hw {
+            let corner = |dx: usize, dy: usize| ((2 * y + dy).min(h - 1) * w + (2 * x + dx).min(w - 1)) * 4;
+            let four = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
+            half.push([2, 1, 0].map(|k| (four.iter().map(|i| u32::from(pixels[i + k])).sum::<u32>() / 4) as u8));
+        }
+    }
+    finish(hw, hh, half, Some(at), order.blur.max(4.33) * order.scale * 0.5, false)
+}
+
+fn finish(width: usize, height: usize, clear: Pixels, at: Option<[i32; 4]>, sigma: f32, veiled: bool) -> Picture {
     let mut soft = clear.clone();
-    // A sheet has been through some glass already.
-    let (blur, tint) = match veiled {
-        Some(true) => (0.0, 0.0),
-        Some(false) => ((order.blur - 4.0).max(0.0), ((order.tint - 0.3) / 0.7).max(0.14)),
-        None => (order.blur, order.tint),
-    };
-    blurred(&mut soft, width, height, blur * dense);
-    // Also one that is ready as it is: that costs it nothing, and nothing too bright gets by.
-    soft.iter_mut().for_each(|p| *p = through(*p, order.veil, tint));
+    blurred(&mut soft, width, height, sigma);
     let rgba = |px: Pixels| px.into_iter().flat_map(|[r, g, b]| [r, g, b, 255]).collect();
-    Picture { width, height, clear: rgba(clear), soft: rgba(soft), at }
+    Picture { width, height, clear: rgba(clear), soft: rgba(soft), at, veiled }
 }
 
 /// The picture asked for; the last part says that it is a sheet, and whether it is ready as it is.
 fn source(order: &Order) -> (usize, usize, Pixels, Option<[i32; 4]>, Option<bool>) {
     let found = match &order.from {
-        From::Scene => None,
+        From::Scene | From::Through => None,
         From::Picture(file) => open(file, None).map(|(w, h, px)| (w, h, px, None, None)),
         From::Wallpaper { file, monitor, .. } => {
             open(file, Some(monitor[2] as f32 / monitor[3].max(1) as f32)).map(|(w, h, px)| (w, h, px, Some(*monitor), None))
@@ -132,19 +149,6 @@ fn sheet(data: &[u8], x: i32, y: i32) -> Option<(usize, usize, Pixels, [i32; 4])
     }
     let px = data.get(from..from + w * h * 4)?;
     Some((w, h, px.chunks_exact(4).map(|p| [p[2], p[1], p[0]]).collect(), at))
-}
-
-/// One colour as it is seen through the glass: bright places are held back, so that light text stays
-/// readable over snow, and then the glass's own colour lies over it.
-fn through(c: [u8; 3], veil: Color32, tint: f32) -> [u8; 3] {
-    const KNEE: f32 = 0.20;
-    const ROOM: f32 = 0.27;
-    let c = c.map(|v| f32::from(v) / 255.0);
-    let bright = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.8 * c[0].max(c[1]).max(c[2]));
-    let held = if bright > KNEE { KNEE + ROOM * ((bright - KNEE) / ROOM).tanh() } else { bright };
-    let keep = held / bright.max(1e-4);
-    let veil = [veil.r(), veil.g(), veil.b()].map(|v| f32::from(v) / 255.0);
-    std::array::from_fn(|i| ((c[i] * keep * (1.0 - tint) + veil[i] * tint) * 255.0 + 0.5) as u8)
 }
 
 /// Three box blurs each way, which come close to a round one of `sigma`.
@@ -287,14 +291,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn white_text_can_be_read_over_snow() {
-        for veil in [Color32::from_rgb(20, 22, 30), Color32::from_rgb(44, 36, 59)] {
-            for tint in [0.30, 0.36, 0.8] {
-                let c = through([255; 3], veil, tint);
-                assert!(c.iter().all(|v| *v < 120), "{c:?}");
-            }
-        }
-        assert_eq!(through([20, 20, 20], Color32::BLACK, 0.0), [20, 20, 20]);
+    fn the_screen_becomes_a_picture_half_its_size() {
+        let order = Order { from: From::Through, look: Look::Wave, accent: Color32::WHITE, blur: 0.0, scale: 1.0 };
+        // Blue on the left, red on the right, in the screen's order of colours.
+        let px: Vec<u8> = (0..80 * 41).flat_map(|i| if i % 80 < 40 { [255, 0, 0, 0] } else { [0, 0, 255, 0] }).collect();
+        let p = from_screen(&px, 80, 41, [-80, 5, 80, 41], &order);
+        assert_eq!((p.width, p.height, p.at, p.clear.len()), (40, 20, Some([-80, 5, 80, 41]), 40 * 20 * 4));
+        assert_eq!((&p.clear[..4], &p.clear[39 * 4..40 * 4]), (&[0, 0, 255, 255][..], &[255, 0, 0, 255][..]));
+        // Never sharp.
+        assert!(p.soft[19 * 4] > 40 && p.soft[19 * 4 + 2] > 40);
     }
 
     #[test]
@@ -330,7 +335,7 @@ mod tests {
 
     #[test]
     fn there_is_always_a_picture() {
-        let order = |from| Order { from, look: Look::Wave, accent: Color32::from_rgb(200, 155, 255), blur: 4.0, veil: Color32::BLACK, tint: 0.3, scale: 1.0 };
+        let order = |from| Order { from, look: Look::Wave, accent: Color32::from_rgb(200, 155, 255), blur: 4.0, scale: 1.0 };
         for from in [From::Scene, From::Picture("/nowhere".into()), From::Sheet { file: "/nowhere".into(), x: 0, y: 0, veiled: true }] {
             let p = make(&order(from));
             assert_eq!((p.clear.len(), p.soft.len(), p.at), (p.width * p.height * 4, p.width * p.height * 4, None));

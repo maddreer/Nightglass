@@ -59,7 +59,13 @@ enum Button {
 pub(super) fn title_bar(ui: &mut Ui, mood: Option<Color32>, update: Option<&str>) -> bool {
     let mut wanted = false;
     let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-    let ink = if mood.is_some() { Color32::from_white_alpha(200) } else if skin().plain() { p().secondary } else { p().text };
+    let ink = if mood.is_some() {
+        Color32::from_white_alpha(200)
+    } else if skin().plain() {
+        p().secondary
+    } else {
+        p().text
+    };
     let pane = Pane::new(Part::Title, egui::Margin::ZERO, mood.unwrap_or(p().panel));
     egui::Panel::top("title bar").exact_size(BAR + pane.extra()).show_separator_line(false).frame(pane.frame).show(ui, |ui| {
         let bar = pane.draw(ui, None, None);

@@ -23,3 +23,7 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 - Themes: Classic, Wave, Cards, Fluid, Bloom, Flair and Coast, next to Nightglass's own.
 - Glass that bends and blurs your wallpaper, a landscape or the album cover: Clear, Liquid, Soft, Frosted, Water drop, Milky and Dusk.
 - "Match Kitsune UI" wears the style, glass and colours of the desktop and changes along with it.
+
+## 0.5.0
+- See through the window: what is really behind it, other windows too, and moving if you like. Both are switches, off to begin with.
+- The glass bends outwards, magnifies a little and splits colours as Kitsune UI's does, and every theme has its measurements: corners, spaces, grounds, play buttons and bars.

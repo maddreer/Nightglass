@@ -198,6 +198,12 @@ impl App {
     /// The app in `home` (see `main::home`): `data` for small files, `cache` for audio and art.
     pub fn new(cc: &eframe::CreationContext<'_>, home: &Path, settings: Settings) -> Result<Self> {
         let ctx = cc.egui_ctx.clone();
+        #[cfg(windows)]
+        if let Ok(handle) = raw_window_handle::HasWindowHandle::window_handle(cc)
+            && let raw_window_handle::RawWindowHandle::Win32(window) = handle.as_raw()
+        {
+            crate::through::start(window.hwnd.get(), ctx.clone());
+        }
         let data = home.join("data");
         // The chosen theme is read now, so the first frame is already in its colours.
         let file = settings.theme.as_ref().and_then(|name| std::fs::read_to_string(theme::folder(&data).join(name)).ok());

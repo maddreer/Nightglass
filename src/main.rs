@@ -21,6 +21,7 @@ mod solid;
 mod spectrum;
 mod stream;
 mod theme;
+mod through;
 mod tidal;
 mod updates;
 mod view;

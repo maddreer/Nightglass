@@ -62,9 +62,9 @@ impl Look {
         match self {
             Self::Plain => (DARK.accent, DARK.accent),
             Self::Classic => (c(0x8fb4ff), c(0x8fb4ff)),
-            Self::Wave => (c(0xc99bff), c(0xf0a6e8)),
-            Self::Cards => (c(0xff8a94), c(0xffb77a)),
-            Self::Fluid => (c(0x74e3c9), c(0x8fd0ff)),
+            Self::Wave => (c(0xc99bff), c(0xc99bff)),
+            Self::Cards => (c(0xff8a94), c(0xff8a94)),
+            Self::Fluid => (c(0x74e3c9), c(0x74e3c9)),
             Self::Bloom => (c(0x8cc4ff), c(0xcdb2f5)),
             Self::Flair => (c(0xff9aa6), c(0xffb48a)),
             Self::Coast => (c(0xff5ea6), c(0x45d6e6)),
@@ -100,18 +100,18 @@ impl Glass {
         }
     }
 
-    /// Lengths are in points.
+    /// Lengths are in points. The measures are those of Kitsune UI's glass in its windows.
     pub fn recipe(self) -> Recipe {
-        let liquid = Recipe { blur: 4.5, tint: 0.36, bevel: 64.0, bend: 74.0, split: 0.40, solid: 0.0 };
+        let liquid = Recipe { blur: 4.33, tint: 0.30, bevel: 64.0, depth: 210.0, power: 0.342, split: 0.40, dome: 0.05, adapt: 0.35, solid: 0.0 };
         match self {
-            Self::Clear => Recipe { blur: 2.0, tint: 0.30, ..liquid },
+            Self::Clear => Recipe { blur: 2.0, ..liquid },
             Self::Liquid => liquid,
-            Self::Soft => Recipe { blur: 10.0, tint: 0.46, split: 0.20, ..liquid },
-            Self::Frosted => Recipe { blur: 16.0, tint: 0.56, bend: 48.0, split: 0.0, ..liquid },
-            Self::Drop => Recipe { blur: 3.0, tint: 0.34, bevel: 96.0, bend: 112.0, ..liquid },
-            Self::Milky => Recipe { blur: 14.0, tint: 0.66, bevel: 14.0, bend: 8.0, split: 0.0, ..liquid },
-            Self::Dusk => Recipe { blur: 12.0, tint: 0.80, bevel: 10.0, bend: 3.0, split: 0.0, ..liquid },
-            Self::Solid => Recipe { blur: 16.0, tint: 0.60, bevel: 1.0, bend: 0.0, split: 0.0, solid: 1.0 },
+            Self::Soft => Recipe { blur: 10.0, tint: 0.44, split: 0.20, ..liquid },
+            Self::Frosted => Recipe { blur: 16.0, tint: 0.54, depth: 140.0, split: 0.0, dome: 0.0, ..liquid },
+            Self::Drop => Recipe { blur: 2.67, bevel: 96.0, depth: 260.0, power: 0.412, dome: 0.09, ..liquid },
+            Self::Milky => Recipe { blur: 13.3, tint: 0.62, bevel: 14.0, depth: 26.0, power: 0.31, split: 0.0, dome: 0.0, adapt: 0.25, ..liquid },
+            Self::Dusk => Recipe { blur: 11.3, tint: 0.80, bevel: 10.0, depth: 10.0, power: 0.23, split: 0.0, dome: 0.0, adapt: 0.15, ..liquid },
+            Self::Solid => Recipe { blur: 16.0, tint: 0.60, bevel: 1.0, depth: 0.0, split: 0.0, dome: 0.0, solid: 1.0, ..liquid },
         }
     }
 }
@@ -120,13 +120,17 @@ impl Glass {
 pub struct Recipe {
     /// The blur's sigma.
     pub blur: f32,
-    /// How much of its own colour lies over what is behind.
+    /// How much of its own colour lies over what is behind, and how much more over what stands out.
     pub tint: f32,
-    /// How wide the curved rim is, and how far it bends what is behind.
+    pub adapt: f32,
+    /// How wide the curved rim is, how thick the glass, and how strongly it bends light.
     pub bevel: f32,
-    pub bend: f32,
+    pub depth: f32,
+    pub power: f32,
     /// How far apart it bends the colours.
     pub split: f32,
+    /// How much the middle magnifies.
+    pub dome: f32,
     /// 1 when nothing shows through at all.
     pub solid: f32,
 }
@@ -156,17 +160,21 @@ pub enum Behind {
     /// The desktop's wallpaper, where the window lies on it.
     #[default]
     Desktop,
+    /// Whatever is really behind the window, other windows too.
+    Through,
     /// A landscape in the theme's colours.
     Scene,
     Cover,
 }
 
 impl Behind {
+    /// The ones to pick from; seeing through has its own switch.
     pub const ALL: [Self; 3] = [Self::Desktop, Self::Scene, Self::Cover];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Desktop => "Your wallpaper",
+            Self::Through => "What is really there",
             Self::Scene => "The theme's landscape",
             Self::Cover => "The album cover",
         }
@@ -179,8 +187,9 @@ pub enum Rim {
     None,
     /// A quiet line.
     Line,
-    /// Light from above, in the accent colour.
+    /// A thin line of light in the accent's colour, paler, and a stronger one in the accent itself.
     Lit,
+    Soft,
     /// A bright line from one accent to the other.
     Neon,
 }
@@ -191,6 +200,17 @@ pub enum Button {
     Round,
     Pill,
     Flower,
+    /// Round while paused, a soft square while playing.
+    Soft,
+}
+
+/// How the seek and volume bars are drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Track {
+    Line,
+    /// Two pieces with an upright handle between them.
+    Split,
+    Thick,
 }
 
 /// Everything the drawing needs to know of the look in use.
@@ -201,37 +221,42 @@ pub struct Skin {
     /// The space around the panes, and how round they are.
     pub gap: f32,
     pub radius: f32,
+    /// How round what is picked in a list is.
+    pub row: f32,
     pub rim: Rim,
     /// The side, top and bottom are one frame around the page.
     pub frame: bool,
     pub button: Button,
+    pub track: Track,
     /// Narrow capitals for titles.
     pub narrow: bool,
 }
 
 const PLAIN: Skin = Skin {
     look: Look::Plain,
-    glass: Recipe { blur: 0.0, tint: 1.0, bevel: 1.0, bend: 0.0, split: 0.0, solid: 1.0 },
+    glass: Recipe { blur: 0.0, tint: 1.0, adapt: 0.0, bevel: 1.0, depth: 0.0, power: 0.0, split: 0.0, dome: 0.0, solid: 1.0 },
     gap: 0.0,
     radius: 0.0,
+    row: 8.0,
     rim: Rim::None,
     frame: false,
     button: Button::Round,
+    track: Track::Line,
     narrow: false,
 };
 
 impl Skin {
     pub fn new(look: Look, glass: Option<Glass>) -> Self {
-        let base = Self { look, glass: glass.unwrap_or(look.glass()).recipe(), gap: 8.0, radius: 18.0, rim: Rim::Line, ..PLAIN };
+        let base = Self { look, glass: glass.unwrap_or(look.glass()).recipe(), gap: 8.0, radius: 18.0, row: 12.0, rim: Rim::Line, ..PLAIN };
         match look {
             Look::Plain => PLAIN,
-            Look::Classic => Self { radius: 14.0, ..base },
-            Look::Wave => Self { radius: 23.0, rim: Rim::Lit, button: Button::Pill, ..base },
-            Look::Cards => Self { gap: 10.0, radius: 26.0, rim: Rim::None, button: Button::Pill, ..base },
-            Look::Fluid => Self { gap: 10.0, radius: 24.0, rim: Rim::None, frame: true, button: Button::Flower, ..base },
-            Look::Bloom => Self { gap: 10.0, radius: 28.0, rim: Rim::Line, button: Button::Flower, ..base },
-            Look::Flair => Self { gap: 6.0, radius: 13.0, rim: Rim::Line, ..base },
-            Look::Coast => Self { radius: 18.0, rim: Rim::Neon, button: Button::Pill, narrow: true, ..base },
+            Look::Classic => Self { radius: 14.0, row: 10.0, ..base },
+            Look::Wave => Self { radius: 23.0, row: 14.0, rim: Rim::Lit, button: Button::Pill, ..base },
+            Look::Cards => Self { gap: 12.0, radius: 30.0, row: 17.0, rim: Rim::None, button: Button::Soft, track: Track::Split, ..base },
+            Look::Fluid => Self { gap: 12.0, radius: 28.0, row: 17.0, rim: Rim::None, frame: true, button: Button::Pill, track: Track::Split, ..base },
+            Look::Bloom => Self { gap: 10.0, radius: 28.0, row: 17.0, rim: Rim::Soft, button: Button::Flower, track: Track::Thick, ..base },
+            Look::Flair => Self { gap: 8.0, radius: 18.0, row: 10.0, rim: Rim::Line, track: Track::Thick, ..base },
+            Look::Coast => Self { radius: 18.0, row: 8.0, rim: Rim::Neon, button: Button::Soft, narrow: true, ..base },
         }
     }
 
@@ -255,21 +280,28 @@ pub fn wear(skin: Skin) {
 pub fn palette(look: Look, accents: Option<(Color32, Color32)>) -> Palette {
     let own = look.seeds();
     let (one, two) = accents.unwrap_or(own);
-    // Everything is a tone of the accent: the grounds nearly grey, the text nearly white.
+    // Coast is one fixed evening: plum ground, pink and blue light.
+    if look == Look::Coast && accents.is_none() {
+        let c = |v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        return colors([c(0x211a2e), c(0x2c243b), c(0x392f4c)], [c(0xf6f1fa), c(0xcbc0d8), c(0x9f93b3)], c(0x9488a8), one, two);
+    }
+    // Everything is a tone of the accent: three grounds that are nearly grey, and text that is nearly white.
     let (_, chroma, hue) = lch(one);
-    let grey = (chroma * 0.16).min(0.022);
-    // Cards and Fluid wear more colour, Flair hardly any and nearly black.
-    let (ground, step, much) = match look {
-        Look::Flair => (0.135, 0.045, 0.4),
-        Look::Cards => (0.215, 0.055, 2.1),
-        Look::Fluid => (0.195, 0.055, 1.6),
-        Look::Coast => (0.235, 0.055, 2.0),
-        _ => (0.180, 0.055, 1.0),
+    let strong = if chroma < 0.03 { chroma.max(0.015) } else { chroma.clamp(0.07, 0.16) };
+    let (grey, quiet) = ((strong * 0.12).min(0.014), (strong * 0.25).min(0.03));
+    let (levels, colour) = match look {
+        // Nearly black, with hardly any colour.
+        Look::Flair => ([0.135, 0.175, 0.225], 0.7),
+        // More of the accent in the ground.
+        Look::Wave | Look::Cards => ([0.185, 0.23, 0.285], 2.4),
+        Look::Coast => ([0.235, 0.275, 0.325], 2.0),
+        _ => ([0.17, 0.215, 0.26], 1.0),
     };
-    // Coast's ground is plum whatever its lights are.
-    let (hue_of_ground, grey) = if look == Look::Coast && accents.is_none() { (303.0, 0.022) } else { (hue, grey) };
-    let tone = |l: f32| rgb(l, grey * much, hue_of_ground);
-    let quiet = |l: f32| rgb(l, grey * 1.2, hue_of_ground);
+    colors(levels.map(|l| rgb(l, grey * colour, hue)), [rgb(0.945, grey, hue), rgb(0.825, quiet, hue), rgb(0.67, quiet, hue)], rgb(0.62, quiet, hue), one, two)
+}
+
+/// The palette for these grounds (page, panels, raised), texts (from bright to dim), line and lights.
+fn colors(ground: [Color32; 3], text: [Color32; 3], line: Color32, one: Color32, two: Color32) -> Palette {
     let clear = |c: Color32, a: f32| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a * 255.0) as u8);
     let readable = |c: Color32| {
         let (l, ch, h) = lch(c);
@@ -277,20 +309,20 @@ pub fn palette(look: Look, accents: Option<(Color32, Color32)>) -> Palette {
     };
     Palette {
         dark: true,
-        window: tone(ground),
-        panel: tone(ground + step * 0.7),
+        window: ground[0],
+        panel: ground[1],
         // On glass these are washes of light, so what is behind stays alive in them.
-        surface: clear(tone(ground + step * 3.2), 0.46),
-        surface_hover: clear(tone(ground + step * 4.6), 0.62),
-        surface_active: clear(tone(ground + step * 6.0), 0.72),
-        outline: clear(tone(0.72), 0.16),
-        text: quiet(0.965),
-        secondary: quiet(0.815),
-        dim: quiet(0.665),
+        surface: clear(text[0], 0.075),
+        surface_hover: clear(text[0], 0.135),
+        surface_active: clear(text[0], 0.19),
+        outline: clear(line, 0.34),
+        text: text[0],
+        secondary: text[1],
+        dim: text[2],
         accent: readable(one),
         accent2: readable(two),
         danger: Color32::from_rgb(0xff, 0x7a, 0x78),
-        overlay: tone(ground + step * 1.5),
+        overlay: ground[2],
         shadow: Color32::from_black_alpha(170),
     }
 }
@@ -331,9 +363,13 @@ impl Kitsune {
             let (l, c, h) = lch(surface);
             // Light desktops keep a dark player: its text and artwork are made for that.
             if l < 0.4 {
-                p.window = surface;
-                p.panel = rgb(l + 0.035, c, h);
-                p.overlay = rgb(l + 0.075, c, h);
+                // Wave has a good part of the accent in its ground.
+                let (_, strong, hue) = lch(p.accent);
+                let some = if look == Look::Wave { 0.2 } else { 0.0 };
+                let ground = |up: f32| rgb(l + up, c, h).lerp_to_gamma(rgb(0.37, strong.clamp(0.07, 0.16), hue), some);
+                p.window = ground(0.0);
+                p.panel = ground(0.045);
+                p.overlay = ground(0.09);
             }
         }
         Some(p)

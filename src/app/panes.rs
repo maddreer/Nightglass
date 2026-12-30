@@ -103,6 +103,7 @@ impl App {
         let s = skin();
         if s.plain() {
             self.backdrop = None;
+            crate::through::wish(None);
             return;
         }
         if !self.out_of_sight() {
@@ -111,14 +112,28 @@ impl App {
         }
         let follow = self.settings.follow_kitsune && self.kitsune.found();
         let before = self.backdrop.as_ref();
-        let from = match if follow { Behind::Desktop } else { self.settings.behind } {
+        // Seeing through comes first, where it can be had.
+        let see = self.settings.see_through && crate::through::possible() && !self.theater;
+        let from = match if see {
+            Behind::Through
+        } else if follow {
+            Behind::Desktop
+        } else {
+            self.settings.behind
+        } {
+            Behind::Through => From::Through,
             Behind::Scene => From::Scene,
             // Until the next cover is there, the last one stays.
             Behind::Cover => self.cover_file.1.clone().map(From::Picture).or_else(|| before.map(|o| o.from.clone())).unwrap_or(From::Scene),
             Behind::Desktop => self.desktop(due, follow),
         };
-        let order =
-            Order { from, look: s.look, accent: p().accent, blur: s.glass.blur, veil: p().panel, tint: s.glass.tint, scale: self.ctx.pixels_per_point() };
+        let order = Order { from, look: s.look, accent: p().accent, blur: s.glass.blur, scale: self.ctx.pixels_per_point() };
+        crate::through::wish((see && !self.out_of_sight()).then(|| crate::through::Wish { order: order.clone(), live: self.settings.see_live }));
+        if see {
+            // Its pictures come by themselves.
+            self.backdrop = Some(order);
+            return;
+        }
         if before == Some(&order) {
             return;
         }

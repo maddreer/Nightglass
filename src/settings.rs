@@ -35,6 +35,9 @@ pub struct Settings {
     pub glass: Option<Glass>,
     pub colors_from: Source,
     pub behind: Behind,
+    /// See what is really behind the window instead, and that moving.
+    pub see_through: bool,
+    pub see_live: bool,
     /// Waves along the bottom of the lyrics view that move with the music.
     pub tide: bool,
     /// The visualizer in the lyrics view, and its colours.
@@ -67,6 +70,8 @@ impl Default for Settings {
             glass: None,
             colors_from: Source::default(),
             behind: Behind::default(),
+            see_through: false,
+            see_live: false,
             tide: false,
             visualizer: Style::default(),
             visualizer_colors: Colors::default(),
@@ -118,6 +123,17 @@ fn cards(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, kitsune: bool
             });
         }
         let follow = kitsune && s.follow_kitsune;
+        if (s.look != Look::Plain || follow) && crate::through::possible() {
+            ui.separator();
+            row(ui, "See through the window", "Shows what is really behind it, other windows too, instead of only the wallpaper", |ui| {
+                switch(ui, &mut s.see_through)
+            });
+            if s.see_through {
+                ui.separator();
+                let detail = "For videos and games behind it. Uses more power, and screenshots and shared screens leave Nightglass out while it's on";
+                row(ui, "Keep it moving", detail, |ui| switch(ui, &mut s.see_live));
+            }
+        }
         if s.look != Look::Plain && !follow {
             ui.separator();
             row(ui, "Glass", "How the panes bend and blur what is behind them", |ui| {
@@ -130,7 +146,12 @@ fn cards(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, kitsune: bool
                 });
             });
             ui.separator();
-            row(ui, "Behind the glass", "What you see through it", |ui| {
+            let detail = if s.see_through && crate::through::possible() {
+                "What you see through it while seeing through the window is off"
+            } else {
+                "What you see through it"
+            };
+            row(ui, "Behind the glass", detail, |ui| {
                 egui::ComboBox::from_id_salt("behind").width(200.0).selected_text(s.behind.label()).show_ui(ui, |ui| {
                     for behind in Behind::ALL {
                         ui.selectable_value(&mut s.behind, behind, behind.label());
@@ -298,7 +319,7 @@ fn preview(ui: &Ui, rect: egui::Rect, look: Look, chosen: bool, hovered: bool) {
             let line = match skin.rim {
                 Rim::None => continue,
                 Rim::Line => c.text.gamma_multiply(0.18),
-                Rim::Lit => c.accent.gamma_multiply(0.7),
+                Rim::Lit | Rim::Soft => c.accent.gamma_multiply(0.6),
                 Rim::Neon => c.accent.lerp_to_gamma(c.accent2, if pane == bar { 1.0 } else { 0.2 }),
             };
             painter.rect_stroke(pane, r, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);

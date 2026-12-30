@@ -30,6 +30,7 @@ struct Shelf {
     fresh: Option<Picture>,
     at: Option<[i32; 4]>,
     size: (f32, f32),
+    veiled: bool,
 }
 
 static SHELF: LazyLock<Mutex<Shelf>> = LazyLock::new(Default::default);
@@ -40,6 +41,7 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 pub fn show(picture: Picture) {
     let mut shelf = SHELF.lock().unwrap();
     shelf.at = picture.at;
+    shelf.veiled = picture.veiled;
     shelf.size = (picture.width as f32, picture.height as f32);
     shelf.fresh = Some(picture);
 }
@@ -65,12 +67,12 @@ pub fn pane(ui: &Ui, rect: Rect, part: Part, wash: Option<Color32>, glow: Option
     // Its own colour over the glass; without glass there is nothing else.
     let (fill, much) = match part {
         Part::Ground if s.frame => (c.panel, 1.0),
-        Part::Ground => (Color32::BLACK, if solid { 0.35 } else { 0.18 }),
-        Part::Page if s.frame => (c.window, if solid { 0.62 } else { 0.10 }),
-        Part::Page => (c.window, if solid { 1.0 } else { 0.18 }),
-        Part::Player if s.look == crate::skin::Look::Cards => (c.panel.lerp_to_gamma(c.accent, 0.10), if solid { 1.0 } else { 0.10 }),
-        Part::Player | Part::Title => (c.panel, if solid { 1.0 } else { 0.24 }),
-        _ => (c.panel, if solid { 1.0 } else { 0.16 }),
+        Part::Ground => (Color32::BLACK, if solid { 0.30 } else { 0.10 }),
+        Part::Page if s.frame => (c.window, if solid { 0.55 } else { 0.06 }),
+        Part::Page => (c.window, if solid { 1.0 } else { 0.08 }),
+        Part::Player if s.look == crate::skin::Look::Cards => (c.panel.lerp_to_gamma(c.accent, 0.09), if solid { 1.0 } else { 0.12 }),
+        Part::Player | Part::Title => (c.panel, if solid { 1.0 } else { 0.14 }),
+        _ => (c.panel, if solid { 1.0 } else { 0.08 }),
     };
     let ctx = ui.ctx();
     if part != Part::Ground {
@@ -90,9 +92,9 @@ pub fn pane(ui: &Ui, rect: Rect, part: Part, wash: Option<Color32>, glow: Option
     let ppp = ctx.pixels_per_point();
     let window = ctx.content_rect();
     let corner = ctx.input(|i| i.viewport().inner_rect).map_or(egui::Pos2::ZERO, |r| r.min);
-    let (at, size) = {
+    let (at, size, veiled) = {
         let shelf = SHELF.lock().unwrap();
-        (shelf.at, shelf.size)
+        (shelf.at, shelf.size, shelf.veiled)
     };
     // The picture's corner as seen from the pane's, and its size, all in pixels.
     let picture = match at {
@@ -114,8 +116,9 @@ pub fn pane(ui: &Ui, rect: Rect, part: Part, wash: Option<Color32>, glow: Option
     };
     let (one, two) = match rim {
         Rim::None => ([0.0; 4], [0.0; 4]),
-        Rim::Line => (with(c.text, 0.13), with(c.text, 0.07)),
-        Rim::Lit => (with(c.accent.lerp_to_gamma(Color32::WHITE, 0.45), 0.62), with(c.accent, 0.20)),
+        Rim::Line => (with(c.text, 0.13), with(c.text, 0.09)),
+        Rim::Lit => (with(c.accent.lerp_to_gamma(Color32::WHITE, 0.45), 0.34), with(c.accent.lerp_to_gamma(Color32::WHITE, 0.45), 0.20)),
+        Rim::Soft => (with(c.accent, 0.28), with(c.accent, 0.28)),
         Rim::Neon => (with(c.accent, 0.95), with(c.accent2, 0.95)),
     };
     let wash = wash.map_or([0.0; 4], |w| {
@@ -126,24 +129,21 @@ pub fn pane(ui: &Ui, rect: Rect, part: Part, wash: Option<Color32>, glow: Option
         size: [rect.width() * ppp, rect.height() * ppp],
         picture,
         radius: radius * ppp,
-        // A pane too small for its rim gets a narrower one.
-        bevel: (s.glass.bevel * ppp).min(rect.height().min(rect.width()) * ppp * 0.42).max(1.0),
-        bend: if part == Part::Ground { 0.0 } else { s.glass.bend * ppp * (rect.height().min(rect.width()) / 150.0).min(1.0) },
+        bevel: s.glass.bevel * ppp,
+        depth: if part == Part::Ground { 0.0 } else { s.glass.depth * ppp },
+        power: s.glass.power,
         split: s.glass.split,
+        dome: if part == Part::Ground { 0.0 } else { s.glass.dome },
         soft: if part == Part::Ground { 0.0 } else { 1.0 },
+        veil: with(c.panel, if veiled || part == Part::Ground { 0.0 } else { s.glass.tint }),
+        // Nothing holds back the light between the panes.
+        hold: [if part == Part::Ground { 0.0 } else { 1.0 }, s.glass.adapt],
         fill: with(fill, much),
         wash,
         glow: glow.map_or([0.0; 4], |g| with(g.color, 0.55)),
         glow_at: glow.map_or([0.0, 1.0], |g| [-g.scrolled * ppp, 460.0 * ppp]),
         one,
         two,
-        shine: if solid || part == Part::Ground {
-            0.0
-        } else if s.glass.bend > 20.0 {
-            0.30
-        } else {
-            0.10
-        },
         line: if rim == Rim::Neon { 1.6 } else { 1.1 } * ppp,
     };
     let callback = egui_glow::CallbackFn::new(move |_, painter| draw(painter.gl(), &set));
@@ -156,16 +156,19 @@ struct Values {
     picture: [f32; 4],
     radius: f32,
     bevel: f32,
-    bend: f32,
+    depth: f32,
+    power: f32,
     split: f32,
+    dome: f32,
     soft: f32,
+    veil: [f32; 4],
+    hold: [f32; 2],
     fill: [f32; 4],
     wash: [f32; 4],
     glow: [f32; 4],
     glow_at: [f32; 2],
     one: [f32; 4],
     two: [f32; 4],
-    shine: f32,
     line: f32,
 }
 
@@ -193,8 +196,9 @@ uniform sampler2D clear_picture;
 uniform sampler2D soft_picture;
 uniform vec2 size;
 uniform vec4 picture;
-uniform float radius, bevel, bend, split, soft, shine, line;
-uniform vec4 fill, wash, glow, one, two;
+uniform float radius, bevel, depth, power, split, dome, soft, line;
+uniform vec2 hold;
+uniform vec4 veil, fill, wash, glow, one, two;
 uniform vec2 glow_at;
 
 // How far outside the rounded sheet a point is.
@@ -216,31 +220,41 @@ void main() {
     float seen = radius > 0.0 ? clamp(deep + 0.5, 0.0, 1.0) : 1.0;
     if (seen <= 0.0) discard;
 
-    // The rim is a quarter of a round edge: flat inside, steep at the very end.
-    // Its corners are as round as the rim is wide, or it would have a crease along each diagonal.
-    float turn = min(max(radius, bevel * 1.5), min(size.x, size.y) * 0.5);
-    float rise = clamp(1.0 + outside(at, turn) / bevel, 0.0, 1.0);
-    vec2 e = vec2(1.0, 0.0);
-    vec2 way = vec2(outside(at + e.xy, turn) - outside(at - e.xy, turn), outside(at + e.yx, turn) - outside(at - e.yx, turn));
-    way = length(way) > 0.001 ? normalize(way) : vec2(0.0);
-    float slope = rise * rise * (0.35 + 0.65 * rise * rise);
-    vec2 push = -way * slope * bend;
+    // Cut through, the rim is a quarter of a circle: level where it meets the middle, upright at the
+    // end. The steeper it stands, the further away it shows what is behind, up to the glass's depth.
+    vec2 from_middle = at - size * 0.5;
+    float room = min(size.x, size.y) * 0.5;
+    float wide = max(min(bevel, room), 1.0);
+    float rise = clamp(1.0 - max(deep, 0.0) / wide, 0.0, 1.0);
+    float incline = rise / sqrt(max(1.0 - rise * rise, 1e-5));
+    float thrown = min(incline * power, 1.0) * rise * rise * depth * wide / bevel;
+    // Away from the middle. Across a corner the direction turns gradually, as on a cushion.
+    vec2 across = from_middle / (size * 0.5);
+    vec2 way = across * across * across / size;
+    way /= max(length(way), 1e-7);
+    // The middle lies a little closer to the eye.
+    vec2 spot = at + way * thrown - from_middle * dome;
 
     vec3 c;
-    if (split > 0.0 && slope > 0.002) {
-        c = vec3(behind(at + push * (1.0 - split * 0.35)).r, behind(at + push).g, behind(at + push * (1.0 + split * 0.35)).b);
+    if (split > 0.0 && thrown > 0.5) {
+        c = vec3(behind(spot - way * thrown * split).r, behind(spot).g, behind(spot + way * thrown * split).b);
     } else {
-        c = behind(at + push);
+        c = behind(spot);
     }
+
+    // Light text lies on it: what is very bright is held back, less so at the rim, and keeps its hue.
+    const vec3 EYE = vec3(0.2126, 0.7152, 0.0722);
+    float bright = max(dot(c, EYE), 0.8 * max(c.r, max(c.g, c.b)));
+    float held = bright > 0.22 ? 0.22 + 0.27 * (1.0 - exp((0.22 - bright) / 0.27)) : bright;
+    held = mix(held, bright, 0.45 * rise * rise);
+    c *= mix(1.0, held / max(bright, 1e-4), hold.x);
+    // The glass's own colour, and more of it over what differs a lot from it.
+    float apart = clamp(abs(dot(c, EYE) - dot(veil.rgb, EYE)) * 2.0 - 0.35, 0.0, 1.0);
+    c = mix(c, veil.rgb, min(veil.a * (1.0 + hold.y * apart), max(veil.a, 0.76)));
     c = mix(c, fill.rgb, fill.a);
     float down = clamp((at.y - glow_at.x) / glow_at.y, 0.0, 1.0);
     c = mix(c, glow.rgb, glow.a * (1.0 - down) * step(glow_at.x, at.y));
     c = mix(c, wash.rgb, wash.a);
-
-    // Light from the upper left on the curve, and some of it back from the other side.
-    float lit = max(dot(way, normalize(vec2(-0.45, -0.9))), 0.0);
-    float back = max(dot(way, normalize(vec2(0.45, 0.9))), 0.0);
-    c += shine * pow(rise, 5.0) * (pow(lit, 2.0) + 0.45 * pow(back, 3.0));
 
     float edge = 1.0 - smoothstep(line * 0.6, line * 1.5, abs(deep - line * 0.6));
     float along = clamp((place.x + place.y) * 0.5, 0.0, 1.0);
@@ -320,7 +334,7 @@ fn draw(gl: &glow::Context, v: &Values) {
     }
     if !card.ready {
         // Black until the first picture is there, a moment after the start.
-        card.load(gl, &Picture { width: 1, height: 1, clear: vec![12, 12, 16, 255], soft: vec![20, 20, 26, 255], at: None });
+        card.load(gl, &Picture { width: 1, height: 1, clear: vec![12, 12, 16, 255], soft: vec![20, 20, 26, 255], at: None, veiled: false });
     }
     // SAFETY: as above. egui sets its own state again after a callback.
     unsafe {
@@ -335,12 +349,20 @@ fn draw(gl: &glow::Context, v: &Values) {
         gl.uniform_1_i32(at("soft_picture").as_ref(), 1);
         gl.uniform_2_f32_slice(at("size").as_ref(), &v.size);
         gl.uniform_2_f32_slice(at("glow_at").as_ref(), &v.glow_at);
-        for (name, value) in [("picture", v.picture), ("fill", v.fill), ("wash", v.wash), ("glow", v.glow), ("one", v.one), ("two", v.two)] {
+        gl.uniform_2_f32_slice(at("hold").as_ref(), &v.hold);
+        for (name, value) in [("picture", v.picture), ("veil", v.veil), ("fill", v.fill), ("wash", v.wash), ("glow", v.glow), ("one", v.one), ("two", v.two)] {
             gl.uniform_4_f32_slice(at(name).as_ref(), &value);
         }
-        for (name, value) in
-            [("radius", v.radius), ("bevel", v.bevel), ("bend", v.bend), ("split", v.split), ("soft", v.soft), ("shine", v.shine), ("line", v.line)]
-        {
+        for (name, value) in [
+            ("radius", v.radius),
+            ("bevel", v.bevel),
+            ("depth", v.depth),
+            ("power", v.power),
+            ("split", v.split),
+            ("dome", v.dome),
+            ("soft", v.soft),
+            ("line", v.line),
+        ] {
             gl.uniform_1_f32(at(name).as_ref(), value);
         }
         gl.enable(glow::BLEND);
