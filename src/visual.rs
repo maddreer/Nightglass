@@ -87,6 +87,7 @@ impl Colors {
 pub struct Paint {
     pub colors: Colors,
     pub accent: Color32,
+    pub accent2: Color32,
     pub artwork: Option<Color32>,
     pub opacity: f32,
 }
@@ -95,7 +96,7 @@ impl Paint {
     /// The colour `x` of the way from bass to treble and `y` of the way up.
     pub fn at(&self, x: f32, y: f32) -> Color32 {
         let color = match self.colors {
-            Colors::Accent => self.accent,
+            Colors::Accent => self.accent.lerp_to_gamma(self.accent2, x),
             Colors::Artwork => self.artwork.map_or(self.accent, lift),
             Colors::Rainbow => egui::ecolor::Hsva::new(0.92 - 0.8 * x, 0.72, 1.0, 1.0).into(),
             Colors::Meter => {

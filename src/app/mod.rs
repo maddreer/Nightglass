@@ -1,6 +1,7 @@
 mod library;
 mod page;
 mod panels;
+mod panes;
 mod playback;
 mod theater;
 mod views;
@@ -173,6 +174,12 @@ pub struct App {
     lyric_line: Option<usize>,
     tide: crate::widgets::Tide,
     analyzer: crate::spectrum::Analyzer,
+    /// What Kitsune UI looks like, and when it was last looked at (egui time).
+    kitsune: crate::skin::Kitsune,
+    looked: f64,
+    /// The picture behind the glass, and the playing cover's colour if the look follows it.
+    backdrop: Option<crate::backdrop::Order>,
+    cover_color: Option<egui::Color32>,
     /// The seek bar's position while it is being dragged.
     dragging: Option<f64>,
     /// The volume before muting, which unmuting goes back to.
@@ -270,6 +277,10 @@ impl App {
             lyric_line: None,
             tide: Default::default(),
             analyzer: Default::default(),
+            kitsune: Default::default(),
+            looked: 0.0,
+            backdrop: None,
+            cover_color: None,
             unmuted: None,
             dragging: None,
             hidden: false,
@@ -280,6 +291,8 @@ impl App {
             app.run(async move { lastfm.scrobble(None).await });
         }
         app.scan_themes();
+        app.kitsune.refresh();
+        app.apply_theme();
         if app.settings.updates {
             app.check_updates();
         }
@@ -337,15 +350,6 @@ impl App {
         let ctx = self.ctx.clone();
         let waker = fastframe_theme::Waker::new(move || ctx.request_repaint());
         self.themes.start(theme::folder(&self.data), self.settings.theme.clone(), &waker);
-    }
-
-    /// The chosen theme's colours, or Nightglass's own.
-    fn apply_theme(&self) {
-        let chosen = self.settings.theme.as_ref().and_then(|name| self.themes.find(name));
-        let palette = chosen.map_or(theme::DARK, |theme| theme.palette);
-        if palette != theme::p() {
-            theme::apply(&self.ctx, palette);
-        }
     }
 
     /// Plays a new queue, remembering the page it came from.
@@ -632,7 +636,10 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(gl) = gl {
+            crate::glass::close(gl);
+        }
         self.save_state();
         if let Some(scrobble) = self.finish_listening() {
             let _ = self.rt.block_on(tokio::time::timeout(Duration::from_secs(3), scrobble));
@@ -650,6 +657,10 @@ impl eframe::App for App {
         self.search(&ctx);
         self.media_keys();
         crate::art::sweep(&ctx);
+        self.tend_backdrop();
+        if !self.theater && !crate::skin::skin().plain() {
+            crate::glass::pane(ui, ctx.content_rect(), crate::glass::Part::Ground, None, None);
+        }
         if self.tidal.is_none() {
             // The window's own business (closing to the tray and the like) goes on here too.
             self.window(&ctx, &mut Vec::new());

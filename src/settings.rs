@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use fastframe_theme::Catalog;
 
 use crate::app::Action;
+use crate::skin::{Behind, Glass, Look, Source};
 use crate::theme::{Palette, bold, p};
 use crate::tidal::Quality;
 use crate::view::Sort;
@@ -27,6 +28,13 @@ pub struct Settings {
     pub device: Option<String>,
     /// The theme: a palette file's name in `data/themes`, or Nightglass's own look.
     pub theme: Option<String>,
+    /// The look, unless it is to be the one Kitsune UI wears; its glass, or the one it comes with;
+    /// and where its colours and what is behind the glass come from.
+    pub look: Look,
+    pub follow_kitsune: bool,
+    pub glass: Option<Glass>,
+    pub colors_from: Source,
+    pub behind: Behind,
     /// Waves along the bottom of the lyrics view that move with the music.
     pub tide: bool,
     /// The visualizer in the lyrics view, and its colours.
@@ -54,6 +62,11 @@ impl Default for Settings {
             close_to_tray: false,
             device: None,
             theme: None,
+            look: Look::default(),
+            follow_kitsune: false,
+            glass: None,
+            colors_from: Source::default(),
+            behind: Behind::default(),
             tide: false,
             visualizer: Style::default(),
             visualizer_colors: Colors::default(),
@@ -79,7 +92,7 @@ impl Settings {
 
 /// The settings page: one card per section, a row per setting with its control on the right. It
 /// edits `s` directly; quality goes through an action, since it reloads the playing track.
-pub fn page(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, lastfm_user: Option<&str>, data: &Path, actions: &mut Vec<Action>) {
+pub fn page(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, kitsune: bool, lastfm_user: Option<&str>, data: &Path, actions: &mut Vec<Action>) {
     // One column down the middle of the page, however wide the window.
     let width = ui.available_width().min(760.0);
     ui.horizontal(|ui| {
@@ -88,26 +101,66 @@ pub fn page(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, lastfm_use
             ui.set_width(width);
             ui.add_space(12.0);
             ui.label(RichText::new("Settings").font(bold(32.0)).color(p().text));
-            cards(ui, s, themes, lastfm_user, data, actions);
+            cards(ui, s, themes, kitsune, lastfm_user, data, actions);
             ui.add_space(24.0);
         });
     });
 }
 
-fn cards(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, lastfm_user: Option<&str>, data: &Path, actions: &mut Vec<Action>) {
+fn cards(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, kitsune: bool, lastfm_user: Option<&str>, data: &Path, actions: &mut Vec<Action>) {
     card(ui, "Appearance", |ui| {
-        row(ui, "Theme", "Copy a theme in its folder and edit the colours to make your own", |ui| {
-            if ui.button("Open folder").clicked() {
-                let _ = open::that(crate::theme::folder(data));
-            }
-            let shown = s.theme.as_deref().map_or("Nightglass", fastframe_theme::display_name);
-            egui::ComboBox::from_id_salt("theme").width(200.0).selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(&mut s.theme, None, "Nightglass");
-                for theme in themes.picker_themes() {
-                    ui.selectable_value(&mut s.theme, Some(theme.filename.clone()), fastframe_theme::display_name(&theme.filename));
-                }
+        gallery(ui, s);
+        ui.add_space(4.0);
+        if kitsune {
+            ui.separator();
+            row(ui, "Match Kitsune UI", "Wears the style, glass and colours your desktop has, and changes along with it", |ui| {
+                switch(ui, &mut s.follow_kitsune)
             });
-        });
+        }
+        let follow = kitsune && s.follow_kitsune;
+        if s.look != Look::Plain && !follow {
+            ui.separator();
+            row(ui, "Glass", "How the panes bend and blur what is behind them", |ui| {
+                let shown = s.glass.map_or("As the theme has it", Glass::label);
+                egui::ComboBox::from_id_salt("glass").width(200.0).height(400.0).selected_text(shown).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut s.glass, None, "As the theme has it");
+                    for glass in Glass::ALL {
+                        ui.selectable_value(&mut s.glass, Some(glass), glass.label());
+                    }
+                });
+            });
+            ui.separator();
+            row(ui, "Behind the glass", "What you see through it", |ui| {
+                egui::ComboBox::from_id_salt("behind").width(200.0).selected_text(s.behind.label()).show_ui(ui, |ui| {
+                    for behind in Behind::ALL {
+                        ui.selectable_value(&mut s.behind, behind, behind.label());
+                    }
+                });
+            });
+            ui.separator();
+            row(ui, "Theme colours", "Where the theme takes its colours from", |ui| {
+                egui::ComboBox::from_id_salt("colors from").width(200.0).selected_text(s.colors_from.label()).show_ui(ui, |ui| {
+                    for source in [Source::Theme, Source::Kitsune, Source::Cover].into_iter().filter(|source| kitsune || *source != Source::Kitsune) {
+                        ui.selectable_value(&mut s.colors_from, source, source.label());
+                    }
+                });
+            });
+        }
+        if s.look == Look::Plain && !follow {
+            ui.separator();
+            row(ui, "Palette", "Copy a palette in its folder and edit the colours to make your own", |ui| {
+                if ui.button("Open folder").clicked() {
+                    let _ = open::that(crate::theme::folder(data));
+                }
+                let shown = s.theme.as_deref().map_or("Nightglass", fastframe_theme::display_name);
+                egui::ComboBox::from_id_salt("theme").width(200.0).selected_text(shown).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut s.theme, None, "Nightglass");
+                    for theme in themes.picker_themes() {
+                        ui.selectable_value(&mut s.theme, Some(theme.filename.clone()), fastframe_theme::display_name(&theme.filename));
+                    }
+                });
+            });
+        }
         ui.separator();
         row(ui, "Tide", "Waves along the bottom of the lyrics view that rise and roll with the music", |ui| switch(ui, &mut s.tide));
     });
@@ -188,6 +241,88 @@ fn cards(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, lastfm_user: 
             }
         });
     });
+}
+
+/// The looks as little windows to pick from.
+fn gallery(ui: &mut Ui, s: &mut Settings) {
+    let gap = 12.0;
+    let columns = 4;
+    let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
+    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+    for looks in Look::ALL.chunks(columns) {
+        ui.horizontal(|ui| {
+            for look in looks {
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(width, width * 0.62 + 24.0), egui::Sense::click());
+                let chosen = !s.follow_kitsune && s.look == *look;
+                preview(ui, egui::Rect::from_min_size(rect.min, egui::vec2(width, width * 0.62)), *look, chosen, response.hovered());
+                let ink = if chosen { p().accent } else { p().text };
+                ui.painter().text(rect.center_bottom() - egui::vec2(0.0, 1.0), egui::Align2::CENTER_BOTTOM, look.label(), crate::theme::medium(13.0), ink);
+                if crate::widgets::clickable(response).clicked() {
+                    (s.look, s.follow_kitsune, s.glass) = (*look, false, None);
+                }
+            }
+        });
+    }
+}
+
+/// One look in small: its evening sky, its panes, and its two lights.
+fn preview(ui: &Ui, rect: egui::Rect, look: Look, chosen: bool, hovered: bool) {
+    use crate::skin::{Rim, Skin, palette, rgb};
+    let skin = Skin::new(look, None);
+    let c = if look == Look::Plain { crate::theme::DARK } else { palette(look, None) };
+    let painter = ui.painter_at(rect.expand(3.0));
+    let (_, chroma, hue) = crate::skin::lch(c.accent);
+    let sky = match look {
+        Look::Plain => [c.window, c.window],
+        Look::Coast => [rgb(0.38, 0.16, 305.0), rgb(0.72, 0.18, 30.0)],
+        _ => [rgb(0.22, chroma * 0.8, hue + 4.0), rgb(0.60, chroma, hue)],
+    };
+    painter.add(egui::Shape::gradient_rect(rect, egui::Direction::TopDown, sky));
+    if skin.frame {
+        painter.rect_filled(rect, 0.0, c.panel);
+    }
+    let seen = if skin.glass.solid > 0.0 { 1.0 } else { skin.glass.tint.max(0.45) };
+    let g = if skin.plain() { 0.0 } else { 4.0 };
+    let r = skin.radius * 0.28;
+    let side = rect.width() * 0.25;
+    let foot = rect.bottom() - rect.height() * 0.24;
+    let page = egui::Rect::from_min_max(egui::pos2(rect.left() + side + g, rect.top() + g), egui::pos2(rect.right() - g, foot - g));
+    if skin.frame {
+        painter.add(egui::Shape::gradient_rect(page, egui::Direction::TopDown, sky));
+        painter.rect_filled(page, r, c.window.gamma_multiply(0.7));
+    } else {
+        let left = egui::Rect::from_min_max(rect.min + egui::vec2(g, g), egui::pos2(rect.left() + side, foot - g));
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + g, foot), rect.max - egui::vec2(g, g));
+        for (pane, color) in [(left, c.panel), (page, c.window), (bar, c.panel)] {
+            painter.rect_filled(pane, r, color.gamma_multiply(seen));
+            let line = match skin.rim {
+                Rim::None => continue,
+                Rim::Line => c.text.gamma_multiply(0.18),
+                Rim::Lit => c.accent.gamma_multiply(0.7),
+                Rim::Neon => c.accent.lerp_to_gamma(c.accent2, if pane == bar { 1.0 } else { 0.2 }),
+            };
+            painter.rect_stroke(pane, r, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+        }
+    }
+    for i in 0..3 {
+        let at = egui::pos2(rect.left() + g + 7.0, rect.top() + g + 9.0 + 8.0 * i as f32);
+        painter.rect_filled(
+            egui::Rect::from_min_size(at, egui::vec2(side * (0.62 - 0.1 * i as f32), 3.0)),
+            1.5,
+            if i == 0 { c.accent } else { c.secondary.gamma_multiply(0.6) },
+        );
+    }
+    let bars = 11;
+    for i in 0..bars {
+        let x = page.left() + 8.0 + (page.width() - 16.0) * i as f32 / bars as f32;
+        let tall = page.height() * (0.25 + 0.5 * (i as f32 * 1.7 + 0.8).sin().abs());
+        let bar =
+            egui::Rect::from_min_max(egui::pos2(x, page.bottom() - 5.0 - tall), egui::pos2(x + (page.width() - 16.0) / bars as f32 * 0.6, page.bottom() - 5.0));
+        painter.rect_filled(bar, 1.0, c.accent.lerp_to_gamma(c.accent2, i as f32 / bars as f32));
+    }
+    painter.circle_filled(egui::pos2(rect.center().x, foot + (rect.bottom() - foot - g) / 2.0), 5.0, if skin.plain() { c.text } else { c.accent });
+    let edge = if chosen { egui::Stroke::new(2.0, p().accent) } else { egui::Stroke::new(1.0, p().text.gamma_multiply(if hovered { 0.5 } else { 0.14 })) };
+    painter.rect_stroke(rect, 4.0, edge, egui::StrokeKind::Outside);
 }
 
 fn card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {

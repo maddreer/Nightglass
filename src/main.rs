@@ -2,11 +2,13 @@
 
 mod app;
 mod art;
+mod backdrop;
 mod cache;
 mod decode;
 mod dialogs;
 mod discord;
 mod fonts;
+mod glass;
 mod json;
 mod lastfm;
 mod player;
@@ -14,6 +16,7 @@ mod queue;
 mod settings;
 #[cfg(windows)]
 mod signin;
+mod skin;
 mod solid;
 mod spectrum;
 mod stream;

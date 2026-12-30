@@ -3,6 +3,7 @@
 
 use egui::{Align, Color32, Layout, Rect, Response, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2};
 
+use crate::skin::{Button, skin};
 use crate::theme::{GOLD, Icon, TEAL, bold, medium, p, semibold};
 use crate::tidal::Quality;
 
@@ -104,6 +105,7 @@ pub fn pill(ui: &mut Ui, icon: Icon, text: &str, primary: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(text.into(), semibold(14.0), Color32::PLACEHOLDER);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 70.0, 40.0), Sense::click());
     let (fill, ink) = match (primary, response.hovered()) {
+        (true, hovered) if !skin().plain() => (p().accent.lerp_to_gamma(Color32::WHITE, if hovered { 0.2 } else { 0.0 }), p().window),
         (true, false) => (p().text, p().window),
         (true, true) => (p().text.gamma_multiply(0.85), p().window),
         (false, false) => (p().surface, p().text),
@@ -141,7 +143,16 @@ pub fn bar(ui: &mut Ui, value: &mut f64, max: f64, width: f32, enabled: bool) ->
     let track = Rect::from_center_size(rect.center(), vec2(width, 4.0));
     let x = track.left() + track.width() * (*value / max.max(1e-9)).clamp(0.0, 1.0) as f32;
     ui.painter().rect_filled(track, 2.0, p().surface_hover);
-    ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(x, track.max.y)), 2.0, if active { p().text } else { p().secondary });
+    let done = Rect::from_min_max(track.min, pos2(x, track.max.y));
+    if skin().plain() {
+        ui.painter().rect_filled(done, 2.0, if active { p().text } else { p().secondary });
+    } else if p().accent == p().accent2 {
+        ui.painter().rect_filled(done, 2.0, p().accent);
+    } else {
+        // From one of the theme's lights to the other, over the whole length.
+        let end = p().accent.lerp_to_gamma(p().accent2, done.width() / track.width().max(1.0));
+        ui.painter().add(egui::Shape::gradient_rect(done, egui::Direction::LeftToRight, [p().accent, end]));
+    }
     if active {
         ui.painter().circle_filled(pos2(x, track.center().y), 6.0, p().text);
     }
@@ -156,10 +167,12 @@ pub fn nav_item(ui: &mut Ui, icon: Icon, text: &str, selected: bool) -> Response
     }
     let lit = selected || response.hovered();
     if lit {
-        ui.painter().rect_filled(rect, 8.0, if selected { p().surface_hover } else { p().surface });
+        let round = if skin().plain() { 8.0 } else { (skin().radius * 0.6).clamp(8.0, 17.0) };
+        ui.painter().rect_filled(rect, round, if selected { p().surface_hover } else { p().surface });
     }
     let color = if lit { p().text } else { p().secondary };
-    icon.image(color, 18.0).paint_at(ui, Rect::from_min_size(rect.left_center() + vec2(10.0, -9.0), Vec2::splat(18.0)));
+    let ink = if selected && !skin().plain() { p().accent } else { color };
+    icon.image(ink, 18.0).paint_at(ui, Rect::from_min_size(rect.left_center() + vec2(10.0, -9.0), Vec2::splat(18.0)));
     let galley = fitted(ui, RichText::new(text).font(medium(14.0)), rect.width() - 48.0);
     ui.painter().galley(pos2(rect.left() + 40.0, rect.center().y - galley.size().y / 2.0), galley, color);
     clickable(response)
@@ -252,8 +265,21 @@ pub fn arrow(ui: &Ui, c: egui::Pos2, up: bool) {
 
 /// The white round play (or pause) button, a little bigger while hovered.
 pub fn play_disc(ui: &Ui, center: egui::Pos2, radius: f32, hovered: bool, icon: Icon) {
-    let (radius, fill) = if hovered { (radius + 1.0, p().text.gamma_multiply(0.85)) } else { (radius, p().text) };
-    ui.painter().circle_filled(center, radius, fill);
+    let style = skin();
+    let base = if style.plain() { p().text } else { p().accent };
+    let (radius, fill) =
+        if hovered { (radius + 1.0, base.lerp_to_gamma(if style.plain() { p().window } else { Color32::WHITE }, 0.15)) } else { (radius, base) };
+    match style.button {
+        Button::Round => _ = ui.painter().circle_filled(center, radius, fill),
+        Button::Pill => _ = ui.painter().rect_filled(Rect::from_center_size(center, vec2(radius * 2.5, radius * 1.9)), radius * 0.62, fill),
+        Button::Flower => {
+            let petals = |i: usize| {
+                let turn = i as f32 / 90.0 * std::f32::consts::TAU;
+                center + egui::Vec2::angled(turn) * (radius * 1.08) * (1.0 - 0.085 * (1.0 - (turn * 8.0).cos()))
+            };
+            ui.painter().add(egui::Shape::convex_polygon((0..90).map(petals).collect(), fill, egui::Stroke::NONE));
+        }
+    }
     let nudge = if icon == Icon::Play { 1.0 } else { 0.0 };
     icon.image(p().window, 16.0).paint_at(ui, Rect::from_center_size(center + vec2(nudge, 0.0), Vec2::splat(16.0)));
 }

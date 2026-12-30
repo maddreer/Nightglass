@@ -5,7 +5,10 @@ use egui::viewport::ResizeDirection;
 use egui::{Color32, CursorIcon, Rect, Sense, Stroke, Ui, ViewportCommand as Command, pos2, vec2};
 use fastframe_tray::{Event, MenuItem, Tray};
 
+use super::panes::Pane;
 use super::{Action, App};
+use crate::glass::Part;
+use crate::skin::skin;
 use crate::theme::{p, semibold};
 
 /// A later launch asked for the window (see `main`), and the context to wake for it.
@@ -56,10 +59,10 @@ enum Button {
 pub(super) fn title_bar(ui: &mut Ui, mood: Option<Color32>, update: Option<&str>) -> bool {
     let mut wanted = false;
     let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-    let ink = if mood.is_some() { Color32::from_white_alpha(200) } else { p().secondary };
-    let frame = egui::Frame::new().fill(mood.unwrap_or(p().panel));
-    egui::Panel::top("title bar").exact_size(BAR).show_separator_line(false).frame(frame).show(ui, |ui| {
-        let bar = ui.max_rect();
+    let ink = if mood.is_some() { Color32::from_white_alpha(200) } else if skin().plain() { p().secondary } else { p().text };
+    let pane = Pane::new(Part::Title, egui::Margin::ZERO, mood.unwrap_or(p().panel));
+    egui::Panel::top("title bar").exact_size(BAR + pane.extra()).show_separator_line(false).frame(pane.frame).show(ui, |ui| {
+        let bar = pane.draw(ui, None, None);
         let drag = ui.interact(bar, ui.id().with("drag"), Sense::click_and_drag());
         if drag.double_clicked() {
             ui.ctx().send_viewport_cmd(Command::Maximized(!maximized));
@@ -107,7 +110,12 @@ fn window_button(ui: &Ui, rect: Rect, button: Button, maximized: bool, ink: Colo
     let lit = ui.ctx().animate_bool_with_time(response.id, response.hovered(), 0.12);
     let (glow, bright) = if button == Button::Close { (Color32::from_rgb(232, 62, 74), Color32::WHITE) } else { (ink.gamma_multiply(0.16), p().text) };
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, glow.gamma_multiply(lit));
+    // Among round panes the light under a button is round too.
+    if skin().plain() || skin().frame {
+        painter.rect_filled(rect, 0.0, glow.gamma_multiply(lit));
+    } else {
+        painter.rect_filled(rect.shrink2(vec2(6.0, 5.0)), 14.0, glow.gamma_multiply(lit));
+    }
     let stroke = Stroke::new(1.2, ink.lerp_to_gamma(bright, lit));
     let (c, r) = (rect.center(), 5.0);
     match button {

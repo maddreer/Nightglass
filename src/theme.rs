@@ -30,6 +30,8 @@ pub struct Palette {
     pub secondary: Color32,
     pub dim: Color32,
     pub accent: Color32,
+    /// Where the accent runs to in things that have two colours; the same where a theme has one.
+    pub accent2: Color32,
     pub danger: Color32,
     /// Menus and popups.
     pub overlay: Color32,
@@ -49,6 +51,7 @@ pub const DARK: Palette = Palette {
     secondary: rgb(0xa1a1a6),
     dim: rgb(0x6b6b70),
     accent: TEAL,
+    accent2: TEAL,
     danger: rgb(0xff6b6b),
     overlay: rgb(0x1e1e22),
     shadow: Color32::from_black_alpha(160),
@@ -66,6 +69,7 @@ const LIGHT: Palette = Palette {
     secondary: rgb(0x6e6e73),
     dim: rgb(0xa1a1a6),
     accent: rgb(0x0e9f94),
+    accent2: rgb(0x0e9f94),
     danger: rgb(0xd63b4c),
     overlay: rgb(0xffffff),
     shadow: Color32::from_black_alpha(50),
@@ -99,6 +103,9 @@ impl fastframe_theme::Palette for Palette {
             _ => return false,
         };
         *slot = color;
+        if name == "accent" {
+            self.accent2 = color;
+        }
         true
     }
 }
@@ -115,11 +122,11 @@ pub fn medium(size: f32) -> FontId {
 }
 
 pub fn semibold(size: f32) -> FontId {
-    Weight::SemiBold.font_id(size)
+    if crate::skin::skin().narrow { FontId::new(size * 1.04, egui::FontFamily::Name("narrow".into())) } else { Weight::SemiBold.font_id(size) }
 }
 
 pub fn bold(size: f32) -> FontId {
-    Weight::Bold.font_id(size)
+    if crate::skin::skin().narrow { FontId::new(size * 1.06, egui::FontFamily::Name("narrow bold".into())) } else { Weight::Bold.font_id(size) }
 }
 
 fastframe_icons::icons! {

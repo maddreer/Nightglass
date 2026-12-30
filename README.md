@@ -10,13 +10,15 @@ After that Nightglass finds its own updates.
 
 - Lossless FLAC up to 24-bit/192 kHz, as your TIDAL plan allows
 - Eight visualizers with floor reflections in 3D, in four colour modes; F11 fills the screen
+- Eight themes with real bending glass over your wallpaper, and a switch to match [Kitsune UI](https://github.com/maddreer/Dynamio-Install)
 - Your library, search, playlists, queue, radio and synced lyrics
 - Discord status, Last.fm, media keys and the system's media controls
 - One small program: no browser or Electron inside
 
 | | |
 |---|---|
-| ![The lyrics view](docs/window.jpg) | ![The 3D ring](docs/ring.jpg) |
+| ![The Wave theme](docs/wave.jpg) | ![The Coast theme](docs/coast.jpg) |
+| ![The Bloom theme](docs/bloom.jpg) | ![The 3D ring](docs/ring.jpg) |
 
 Nightglass is unofficial and not affiliated with TIDAL. It needs a paid TIDAL subscription, streams
 only, and uses TIDAL's private API, so TIDAL could stop it working at any time.
@@ -44,5 +46,8 @@ On Windows, click **Sign in with Tidal** and log in: the window closes by itself
 instead**, and on Linux, you land on a page that doesn't work: copy its address and Nightglass picks it up.
 
 ## Credit
+
+The Coast theme's letters are [Oswald](https://github.com/googlefonts/OswaldFont), under the SIL Open Font License
+(`assets/fonts/Oswald-OFL.txt`).
 
 Based on [Riptide](https://github.com/pherber3/riptide) by pherber3, under the MIT licence (see `LICENSE`).

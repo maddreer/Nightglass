@@ -178,7 +178,7 @@ fn heading(title: &str) -> impl FnOnce(&mut Ui) + '_ {
 /// A dialog: a heading with a close button over `body`, which says whether it was accepted.
 /// Returns that, and whether the dialog was dismissed (the close button, Esc, or a click outside).
 fn modal(ctx: &Context, width: f32, heading: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui) -> (bool, bool)) -> (bool, bool) {
-    let frame = egui::Frame::new().fill(p().surface).corner_radius(14).inner_margin(24);
+    let frame = egui::Frame::new().fill(if crate::skin::skin().plain() { p().surface } else { p().overlay }).corner_radius(14).inner_margin(24);
     let modal = egui::Modal::new(egui::Id::new("dialog")).frame(frame).show(ctx, |ui| {
         ui.set_width(width);
         let (_, close) = egui::Sides::new().shrink_left().show(ui, heading, |ui| icon_button(ui, Icon::Close, 18.0, p().secondary).clicked());

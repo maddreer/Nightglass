@@ -2,10 +2,13 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use egui::{Align, Color32, Key, Layout, RichText, Sense, Ui, Vec2, vec2};
 
+use super::panes::Pane;
 use super::views::{List, Rows, heart, link_to, menu_item, playlist_actions};
 use super::{Action, App, SEARCH_PAUSE, Source};
 use crate::dialogs::{self, Target};
+use crate::glass::Part;
 use crate::queue::Repeat;
+use crate::skin::skin;
 use crate::theme::{Icon, bold, p, semibold};
 use crate::tidal::{self, Card, Item, Lyrics, Quality};
 use crate::widgets::{
@@ -29,7 +32,9 @@ impl App {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
         let mut finish = self.login.as_ref().is_some_and(|login| tidal::landed(&login.pasted));
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p().window)).show(ui, |ui| {
+        let pane = Pane::new(Part::Page, egui::Margin::ZERO, p().window);
+        egui::CentralPanel::default().frame(pane.frame).show(ui, |ui| {
+            pane.draw(ui, None, None);
             ui.vertical_centered(|ui| {
                 ui.add_space(ui.available_height() * 0.22);
                 ui.add(egui::Image::new(egui::include_image!("../../assets/nightglass.svg")).fit_to_exact_size(Vec2::splat(112.0)));
@@ -81,8 +86,9 @@ impl App {
 
     pub(super) fn sidebar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let open = self.page.as_ref().map(|p| &p.source);
-        let frame = egui::Frame::new().fill(p().panel).inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 8 });
-        egui::Panel::left("nav").exact_size(232.0).frame(frame).show(ui, |ui| {
+        let pane = Pane::new(Part::Side, egui::Margin { left: 12, right: 12, top: if skin().plain() { 10 } else { 14 }, bottom: 8 }, p().panel);
+        egui::Panel::left("nav").exact_size(232.0 + pane.extra()).show_separator_line(skin().plain()).frame(pane.frame).show(ui, |ui| {
+            pane.draw(ui, None, None);
             ui.spacing_mut().item_spacing.y = 2.0;
             // The small capitals over each group of links.
             let heading = |ui: &mut Ui, text: &str| {
@@ -177,11 +183,15 @@ impl App {
 
     /// The bar along the bottom: what is playing, the transport, and volume and quality.
     pub(super) fn player_bar(&mut self, ui: &mut Ui, mood: Option<Color32>, actions: &mut Vec<Action>) {
-        let frame = egui::Frame::new().fill(mood.map_or(p().panel, |c| c.lerp_to_gamma(Color32::BLACK, 0.25))).inner_margin(egui::Margin::symmetric(16, 0));
-        egui::Panel::bottom("player").exact_size(84.0).frame(frame).show(ui, |ui| {
-            let edge = ui.clip_rect();
-            ui.painter().hline(edge.x_range(), edge.top(), egui::Stroke::new(1.0, p().outline));
+        let pane = Pane::new(Part::Player, egui::Margin::symmetric(16, 0), mood.map_or(p().panel, |c| c.lerp_to_gamma(Color32::BLACK, 0.25)));
+        egui::Panel::bottom("player").exact_size(84.0 + pane.extra()).show_separator_line(false).frame(pane.frame).show(ui, |ui| {
+            let edge = pane.draw(ui, None, None);
+            if skin().plain() {
+                ui.painter().hline(edge.x_range(), edge.top(), egui::Stroke::new(1.0, p().outline));
+            }
             if self.settings.bar_visualizer {
+                // Clear of the round corners.
+                let edge = edge.shrink2(vec2(skin().radius * 0.7, 0.0));
                 self.paint_visual(ui, edge, crate::visual::Style::Bars, 0.2);
             }
             ui.columns(3, |cols| {
@@ -332,8 +342,9 @@ impl App {
             return;
         }
         let rows = Rows { playing: self.playing(), library: &self.library, list: List::Queue };
-        let frame = egui::Frame::new().fill(p().panel).inner_margin(egui::Margin::symmetric(20, 0));
-        egui::Panel::right("side").default_size(420.0).resizable(true).frame(frame).show(ui, |ui| {
+        let pane = Pane::new(Part::Queue, egui::Margin::symmetric(20, 0), p().panel);
+        egui::Panel::right("side").default_size(420.0).resizable(true).show_separator_line(skin().plain()).frame(pane.frame).show(ui, |ui| {
+            pane.draw(ui, None, None);
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 section(ui, "Queue", |_| {});
                 if self.queue.tracks.is_empty() {
@@ -347,12 +358,12 @@ impl App {
     /// The playing track's artwork and lyrics over the whole window, in the artwork's colour.
     pub(super) fn now_playing(&mut self, ui: &mut Ui, mood: Option<Color32>, actions: &mut Vec<Action>) {
         let soft = Color32::from_white_alpha(180);
-        let frame = egui::Frame::new().fill(mood.unwrap_or(p().panel)).inner_margin(egui::Margin { left: 56, right: 40, top: 16, bottom: 0 });
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+        let pane = Pane::new(Part::Page, egui::Margin { left: 56, right: 40, top: 16, bottom: 0 }, mood.unwrap_or(p().panel));
+        egui::CentralPanel::default().frame(pane.frame).show(ui, |ui| {
+            let full = pane.draw(ui, mood.map(|c| c.gamma_multiply(0.42)), None);
             if self.settings.tide {
                 self.paint_tide(ui);
             }
-            let full = ui.clip_rect();
             let style = self.settings.visualizer;
             let depth = match style {
                 crate::visual::Style::Off => 0.0,
@@ -418,7 +429,7 @@ impl App {
         let cover = self.queue.current().and_then(|t| t.cover.as_deref());
         // Whichever size of the cover has been shown: the player bar's or the lyrics view's.
         let artwork = [160, 640].into_iter().find_map(|size| crate::art::tint(&tidal::image(cover, size)?));
-        let paint = crate::visual::Paint { colors: self.settings.visualizer_colors, accent: p().accent, artwork, opacity };
+        let paint = crate::visual::Paint { colors: self.settings.visualizer_colors, accent: p().accent, accent2: p().accent2, artwork, opacity };
         crate::visual::paint(&ui.painter_at(rect), rect, style, &self.analyzer, paint);
     }
 
@@ -437,14 +448,17 @@ impl App {
     }
 
     pub(super) fn content(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let frame = egui::Frame::new().fill(p().window).inner_margin(egui::Margin { left: 28, right: 16, top: 14, bottom: 0 });
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+        let pane = Pane::new(Part::Page, egui::Margin { left: 28, right: 16, top: 14, bottom: 0 }, p().window);
+        let scrolled = self.page.as_ref().map_or(0.0, |p| p.scroll);
+        egui::CentralPanel::default().frame(pane.frame).show(ui, |ui| {
             // The page's artwork colour glows down from the top and scrolls away with the page. It is
             // drawn first, behind everything, once the scroll position is known.
             let glow = ui.painter().add(egui::Shape::Noop);
             let cover = self.page.as_ref().filter(|_| !self.settings_open).and_then(|p| p.head.as_ref()?.art.as_ref()?.0.as_deref());
             let tint = cover.and_then(crate::art::tint);
-            let full = ui.clip_rect();
+            // Glass has the glow in it, where it follows the round corners.
+            let full = pane.draw(ui, None, tint.map(|color| crate::glass::Glow { color, scrolled }));
+            let tint = tint.filter(|_| skin().plain());
             ui.horizontal(|ui| {
                 let back = self.settings_open || self.history.can_step(true);
                 for (icon, enabled, back) in [(Icon::Back, back, true), (Icon::Forward, self.history.can_step(false), false)] {
@@ -481,10 +495,9 @@ impl App {
             };
             if self.settings_open {
                 let lastfm_user = self.lastfm.as_ref().and_then(|l| l.session.as_ref()).map(|(_, user)| user.as_str());
-                egui::ScrollArea::vertical()
-                    .id_salt("settings")
-                    .auto_shrink(false)
-                    .show(ui, |ui| padded(ui, |ui| crate::settings::page(ui, &mut self.settings, &self.themes, lastfm_user, &self.data, actions)));
+                egui::ScrollArea::vertical().id_salt("settings").auto_shrink(false).show(ui, |ui| {
+                    padded(ui, |ui| crate::settings::page(ui, &mut self.settings, &self.themes, self.kitsune.found(), lastfm_user, &self.data, actions))
+                });
                 return;
             }
             let mut area = egui::ScrollArea::vertical().id_salt("page").auto_shrink(false);
