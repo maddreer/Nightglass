@@ -1,4 +1,5 @@
-//! New versions, from the GitHub releases: looking for one, and handing over to its setup.
+//! New versions, from the repository's `builds` branch: looking for one, and handing over to its
+//! setup. `packaging/windows/publish.sh` puts them there.
 
 use std::sync::Mutex;
 
@@ -6,16 +7,17 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const REPO: &str = "maddreer/Nightglass";
-const SETUP: &str = "Nightglass-Setup.exe";
+/// The branch's files as they are. GitHub may show an older `latest.json` for a few minutes.
+const BUILDS: &str = "https://raw.githubusercontent.com/maddreer/Nightglass/builds";
+const PAGE: &str = "https://github.com/maddreer/Nightglass";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     pub version: String,
-    /// The release's page, for a copy that can't update itself.
+    /// Where people get it, for a copy that can't update itself.
     pub page: String,
-    /// The setup and its SHA-256, when the release has them.
-    setup: Option<(String, String)>,
+    /// The setup's address and SHA-256.
+    setup: (String, String),
 }
 
 /// How the last look went, in words for the settings page.
@@ -36,23 +38,20 @@ fn client() -> Result<reqwest::Client> {
 
 /// The latest release, if it is newer than this copy.
 pub async fn check() -> Result<Option<Release>> {
-    let answer = client()?.get(format!("https://api.github.com/repos/{REPO}/releases/latest")).send().await?;
-    // No release yet.
+    let answer = client()?.get(format!("{BUILDS}/latest.json")).send().await?;
+    // Nothing published yet.
     if answer.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    Ok(read(&answer.error_for_status()?.json().await?).filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
+    Ok(read(&serde_json::from_slice(&answer.error_for_status()?.bytes().await?)?).filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
 }
 
-fn read(release: &Value) -> Option<Release> {
-    let version = release["tag_name"].as_str()?.trim_start_matches('v').to_string();
-    let ours = format!("https://github.com/{REPO}/releases/");
-    let link = |v: &Value| v.as_str().filter(|url| url.starts_with(&ours)).map(String::from);
-    let setup = release["assets"].as_array().and_then(|all| all.iter().find(|a| a["name"] == SETUP)).and_then(|a| {
-        let sum = a["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
-        Some((link(&a["browser_download_url"])?, sum))
-    });
-    Some(Release { version, page: link(&release["html_url"])?, setup })
+fn read(latest: &Value) -> Option<Release> {
+    let text = |key: &str| latest[key].as_str().map(String::from);
+    // Only a plain file name: what is fetched stays in the branch.
+    let file = text("file").filter(|f| f.ends_with(".exe") && f.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))?;
+    let sum = text("sha256").filter(|s| s.len() == 64)?.to_lowercase();
+    Some(Release { version: text("version")?, page: PAGE.into(), setup: (format!("{BUILDS}/{file}"), sum) })
 }
 
 /// Whether version `a` comes after `b`.
@@ -70,7 +69,8 @@ fn installed() -> Option<std::path::PathBuf> {
 /// Downloads the setup, checks it and starts it. It waits for the app to quit, replaces it and
 /// starts it again. Returns false when this copy can't be updated that way.
 pub async fn install(release: &Release) -> Result<bool> {
-    let (Some(folder), Some((url, sum))) = (installed(), &release.setup) else { return Ok(false) };
+    let Some(folder) = installed() else { return Ok(false) };
+    let (url, sum) = &release.setup;
     let bytes = client()?.get(url).send().await?.error_for_status()?.bytes().await?;
     let got: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     ensure!(got == *sum, "the download arrived damaged, please try again");
@@ -99,27 +99,25 @@ mod tests {
     }
 
     #[test]
-    fn only_our_own_checked_setup_counts() {
-        let release = |url: &str, digest: Value| {
-            json!({ "tag_name": "v9.0.0", "html_url": "https://github.com/maddreer/Nightglass/releases/tag/v9.0.0",
-                    "assets": [{ "name": SETUP, "browser_download_url": url, "digest": digest }] })
-        };
-        let good = "https://github.com/maddreer/Nightglass/releases/download/v9.0.0/Nightglass-Setup.exe";
-        assert_eq!(read(&release(good, json!("sha256:AB"))).unwrap().setup, Some((good.into(), "ab".into())));
-        assert_eq!(read(&release(good, Value::Null)).unwrap().setup, None);
-        assert_eq!(read(&release("https://example.com/Nightglass-Setup.exe", json!("sha256:ab"))).unwrap().setup, None);
+    fn only_a_checked_setup_from_the_branch_counts() {
+        let latest = |file: &str, sum: &str| read(&json!({ "version": "9.0.0", "file": file, "sha256": sum }));
+        let sum = "AB".repeat(32);
+        assert_eq!(latest("Nightglass-Setup.exe", &sum).unwrap().setup, (format!("{BUILDS}/Nightglass-Setup.exe"), sum.to_lowercase()));
+        for file in ["../../other/main/x.exe", "https://example.com/x.exe", "x.zip", ""] {
+            assert_eq!(latest(file, &sum), None);
+        }
+        assert_eq!(latest("Nightglass-Setup.exe", "ab"), None);
         assert_eq!(read(&json!({ "message": "Not Found" })), None);
     }
 
     /// Asks GitHub for real: `cargo test -- --ignored`.
     #[tokio::test]
     #[ignore]
-    async fn the_published_release_can_be_read() {
-        let answer: Value = client().unwrap().get(format!("https://api.github.com/repos/{REPO}/releases/latest")).send().await.unwrap().json().await.unwrap();
-        let release = read(&answer).expect("a release");
+    async fn the_published_version_can_be_had() {
+        let answer = client().unwrap().get(format!("{BUILDS}/latest.json")).send().await.unwrap().error_for_status().unwrap().bytes().await.unwrap();
+        let release = read(&serde_json::from_slice(&answer).unwrap()).expect("a version");
         println!("{release:?}");
-        let (url, sum) = release.setup.expect("a setup with its sum");
-        let bytes = client().unwrap().get(url).send().await.unwrap().error_for_status().unwrap().bytes().await.unwrap();
-        assert_eq!(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>(), sum);
+        let bytes = client().unwrap().get(&release.setup.0).send().await.unwrap().error_for_status().unwrap().bytes().await.unwrap();
+        assert_eq!(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>(), release.setup.1);
     }
 }

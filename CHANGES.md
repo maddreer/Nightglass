@@ -15,3 +15,6 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 - The visualizer on the whole screen (F11), with the song in the corner.
 - Nightglass looks for new versions and installs them when you click the button.
 - C steps through the visualizer's colours.
+
+## 0.3.1
+- Updates come from the `builds` branch.
