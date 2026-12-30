@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2140"/>
+      <stop offset="0.64" stop-color="#0c0f20"/>
+      <stop offset="0.66" stop-color="#111630"/>
+      <stop offset="1" stop-color="#05060d"/>
+    </linearGradient>
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" y1="40" x2="0" y2="168">
+      <stop offset="0" stop-color="#8ffcff"/>
+      <stop offset="0.45" stop-color="#3fc4ff"/>
+      <stop offset="1" stop-color="#7a5cff"/>
+    </linearGradient>
+    <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="0" y1="168" x2="0" y2="230">
+      <stop offset="0" stop-color="#7a5cff" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#3fc4ff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#glass)"/>
+  <g fill="url(#light)"><path d="M44.0 168 V120.8 Q44.0 113.1 51.7 113.1 H60.3 Q68.0 113.1 68.0 120.8 V168 Z"/><path d="M80.0 168 V80.5 Q80.0 72.8 87.7 72.8 H96.3 Q104.0 72.8 104.0 80.5 V168 Z"/><path d="M116.0 168 V53.7 Q116.0 46.0 123.7 46.0 H132.3 Q140.0 46.0 140.0 53.7 V168 Z"/><path d="M152.0 168 V100.0 Q152.0 92.4 159.7 92.4 H168.3 Q176.0 92.4 176.0 100.0 V168 Z"/><path d="M188.0 168 V134.2 Q188.0 126.5 195.7 126.5 H204.3 Q212.0 126.5 212.0 134.2 V168 Z"/></g>
+  <g fill="url(#shine)"><rect x="44.0" y="173" width="24" height="34.0"/><rect x="80.0" y="173" width="24" height="59.0"/><rect x="116.0" y="173" width="24" height="62.0"/><rect x="152.0" y="173" width="24" height="46.9"/><rect x="188.0" y="173" width="24" height="25.7"/></g>
+</svg>

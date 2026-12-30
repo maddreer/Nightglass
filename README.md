@@ -1,0 +1,48 @@
+# Nightglass
+
+A native TIDAL player for Windows and Linux, written in Rust, with 3D music visualizers.
+
+![The 3D skyline on the whole screen](docs/skyline.jpg)
+
+**[Download the Windows installer](https://github.com/maddreer/Nightglass/releases/latest/download/Nightglass-Setup.exe)**
+(Windows 10 or 11, 64-bit). It isn't code-signed, so Windows may warn: choose **More info > Run anyway**.
+After that Nightglass finds its own updates.
+
+- Lossless FLAC up to 24-bit/192 kHz, as your TIDAL plan allows
+- Eight visualizers with floor reflections in 3D, in four colour modes; F11 fills the screen
+- Your library, search, playlists, queue, radio and synced lyrics
+- Discord status, Last.fm, media keys and the system's media controls
+- One small program: no browser or Electron inside
+
+| | |
+|---|---|
+| ![The lyrics view](docs/window.jpg) | ![The 3D ring](docs/ring.jpg) |
+
+Nightglass is unofficial and not affiliated with TIDAL. It needs a paid TIDAL subscription, streams
+only, and uses TIDAL's private API, so TIDAL could stop it working at any time.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| F11 | Visualizer on the whole screen, or back |
+| V, C | Next style, next colours (lyrics view and full screen) |
+| Space | Play or pause |
+| Esc | Leave full screen, close the lyrics |
+
+## Build
+
+- **Windows:** run `BUILD-WINDOWS.bat`. It needs Rust (rustup.rs) and the Visual Studio C++ Build Tools.
+  The player is then `app\nightglass.exe`, and its sign-in, settings and cache are kept beside it.
+- **Windows installer, built on Linux:** `packaging/windows/build.sh Nightglass-Setup.exe`.
+- **Linux:** `cargo build --release`. On Debian or Ubuntu, first install `pkg-config cmake libclang-dev
+  libasound2-dev libpulse-dev libdbus-1-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev`.
+
+## Sign in
+
+On Windows, click **Sign in with Tidal** and log in: the window closes by itself. With **Use my browser
+instead**, and on Linux, you land on a page that doesn't work: copy its address and Nightglass picks it up.
+
+## Credit
+
+Based on [Riptide](https://github.com/pherber3/riptide) by pherber3, under the MIT licence (see `LICENSE`).
