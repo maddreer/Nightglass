@@ -1,4 +1,6 @@
+pub mod equalizer;
 mod library;
+mod mini;
 mod page;
 mod panels;
 mod panes;
@@ -99,6 +101,8 @@ pub enum Action {
     VisualizerColors,
     /// The visualizer on the whole screen, or back.
     Theater,
+    /// The mini player, or back.
+    Mini,
     CheckUpdates,
     /// Install the new version that was found.
     Update,
@@ -143,6 +147,10 @@ pub struct App {
     /// The track last sent to the player, which trails the queue while the next one loads, and how
     /// many were sent.
     sent: (Option<u64>, u64),
+    /// What was lined up to follow it, its download, and the playing one's.
+    lined: Option<playback::Lined>,
+    coming: Option<cache::Download>,
+    download: Option<cache::Download>,
     page: Option<Page>,
     history: History,
     /// Where the page scrolls to on its next frame: the top of a page just opened, or where a page
@@ -165,6 +173,11 @@ pub struct App {
     /// The visualizer has the whole screen, and when the pointer last moved there (egui time).
     theater: bool,
     pointer_moved: f64,
+    /// The window is the mini player, and until when a change of that is still under way (egui time).
+    mini: bool,
+    settling: f64,
+    /// Something to do once the window has become what it is becoming, and when.
+    after_that: Option<(f64, Action)>,
     /// A newer version, and whether it is being downloaded.
     update: Option<(crate::updates::Release, bool)>,
     /// The settings show in place of the page.
@@ -203,6 +216,7 @@ impl App {
             && let raw_window_handle::RawWindowHandle::Win32(window) = handle.as_raw()
         {
             crate::through::start(window.hwnd.get(), ctx.clone());
+            mini::WINDOW.store(window.hwnd.get(), Relaxed);
         }
         let data = home.join("data");
         // The chosen theme is read now, so the first frame is already in its colours.
@@ -235,6 +249,7 @@ impl App {
             }
         });
         player.status.set_volume(settings.volume);
+        player.status.equalizer.set(&settings.equalizer);
         let controls = np::NowPlaying::start(np::App::new("nightglass", "Nightglass"), {
             let ctx = ctx.clone();
             move || ctx.request_repaint()
@@ -261,6 +276,9 @@ impl App {
             controls,
             cover_file: (None, None),
             sent: (None, 0),
+            lined: None,
+            coming: None,
+            download: None,
             page: None,
             history: History::default(),
             scroll_to: None,
@@ -277,6 +295,9 @@ impl App {
             lyrics_open: false,
             theater: false,
             pointer_moved: 0.0,
+            mini: false,
+            settling: 0.0,
+            after_that: None,
             update: None,
             settings_open: false,
             lyrics: None,
@@ -626,7 +647,20 @@ impl App {
                 self.settings.visualizer_colors = self.settings.visualizer_colors.next();
                 self.settings.save(&self.data);
             }
-            Action::Theater => self.set_theater(!self.theater),
+            Action::Theater => {
+                // One change of the window at a time.
+                if self.mini {
+                    self.set_mini(false);
+                    self.after_that = Some((self.ctx.input(|i| i.time) + 0.4, Action::Theater));
+                } else {
+                    self.set_theater(!self.theater);
+                }
+            }
+            Action::Mini if self.theater => {
+                self.set_theater(false);
+                self.after_that = Some((self.ctx.input(|i| i.time) + 0.4, Action::Mini));
+            }
+            Action::Mini => self.set_mini(!self.mini),
             Action::CheckUpdates => self.check_updates(),
             Action::Update => self.install_update(),
             Action::Lyrics => {
@@ -647,7 +681,7 @@ impl eframe::App for App {
             crate::glass::close(gl);
         }
         self.save_state();
-        if let Some(scrobble) = self.finish_listening() {
+        if let Some(scrobble) = self.finish_listening(self.player.status.position()) {
             let _ = self.rt.block_on(tokio::time::timeout(Duration::from_secs(3), scrobble));
         }
     }
@@ -661,6 +695,7 @@ impl eframe::App for App {
             self.apply_theme();
         }
         self.search(&ctx);
+        self.line_up();
         self.media_keys();
         crate::art::sweep(&ctx);
         self.tend_backdrop();
@@ -678,13 +713,21 @@ impl eframe::App for App {
         let mut actions = Vec::new();
         self.window(&ctx, &mut actions);
         self.keys(ui, &mut actions);
+        if let Some((due, _)) = &self.after_that {
+            let left = due - ctx.input(|i| i.time);
+            if left <= 0.0 {
+                actions.extend(self.after_that.take().map(|(_, action)| action));
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(left));
+            }
+        }
         self.fetch_lyrics();
         // While the lyrics are open the window takes on the artwork's colour, as in Tidal.
         let cover = self.queue.current().filter(|_| self.lyrics_open || self.theater).and_then(|t| tidal::image(t.cover.as_deref(), 640));
         let mood = cover.and_then(|url| crate::art::tint(&url));
         // The bar takes the tint too, where its text stays light on it.
         self.measure(&ctx);
-        if !self.theater {
+        if !self.theater && !self.mini {
             let update =
                 self.update.as_ref().map(|(release, coming)| if *coming { "Updating...".to_string() } else { format!("Update to {}", release.version) });
             if window::title_bar(ui, mood, update.as_deref()) {
@@ -692,7 +735,9 @@ impl eframe::App for App {
             }
             self.player_bar(ui, mood.filter(|_| theme::p().dark), &mut actions);
         }
-        if self.theater {
+        if self.mini {
+            self.mini_ui(ui, &mut actions);
+        } else if self.theater {
             self.theater_ui(ui, mood, &mut actions);
         } else if self.lyrics_open {
             self.now_playing(ui, mood, &mut actions);
@@ -739,6 +784,11 @@ impl App {
             }
             if i.key_pressed(Key::C) && watching {
                 actions.push(Action::VisualizerColors);
+            }
+            // As the key went down: a quick press is over by now.
+            let mini = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::M, pressed: true, repeat: false, modifiers, .. } if modifiers.command);
+            if i.events.iter().any(mini) {
+                actions.push(Action::Mini);
             }
             if i.key_pressed(Key::F11) || (i.key_pressed(Key::Escape) && self.theater) {
                 actions.push(Action::Theater);
@@ -815,7 +865,10 @@ impl App {
             self.player.send(Cmd::Device(self.settings.device.clone()));
         }
         self.apply_theme();
-        self.apply_gain();
+        if before.normalize != self.settings.normalize {
+            self.apply_gain();
+        }
+        self.player.status.equalizer.set(&self.settings.equalizer);
         self.settings.save(&self.data);
     }
 

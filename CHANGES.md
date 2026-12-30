@@ -27,3 +27,10 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 ## 0.5.0
 - See through the window: what is really behind it, other windows too, and moving if you like. Both are switches, off to begin with.
 - The glass bends outwards, magnifies a little and splits colours as Kitsune UI's does, and every theme has its measurements: corners, spaces, grounds, play buttons and bars.
+
+## 0.6.0
+- Gapless: the next track is opened ahead of time and starts on the very next sample. Songs streamed as AAC (Low) can keep a trace of a gap.
+- Crossfade, from 1 to 12 seconds. Tracks that follow each other on an album stay whole, unless you turn that off.
+- A ten-band equalizer in the player bar and the settings, with a switch. It turns everything down as far as the loudest band goes up, so nothing distorts.
+- A mini player (Ctrl+M) that stays above other windows. The wheel over it turns the volume.
+- Resuming a song from last time starts right where it was left, without a snippet of its beginning first.

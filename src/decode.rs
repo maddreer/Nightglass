@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io;
 
 use anyhow::{Context, Result};
@@ -94,54 +95,106 @@ pub fn map_channels(input: &[f32], from: usize, to: usize, out: &mut Vec<f32>) {
     }
 }
 
-/// Converts interleaved samples to the device's rate, reusing its buffers (none when the rates match).
+/// Where a track's sound comes from: a decoder, or in the tests something made up.
+pub trait Sound: Send {
+    fn info(&self) -> &Info;
+    fn can_seek(&self) -> bool;
+    fn seek(&mut self, seconds: f64) -> Result<()>;
+    fn next(&mut self) -> Result<Option<&[f32]>>;
+}
+
+impl Sound for Decoder {
+    fn info(&self) -> &Info {
+        &self.info
+    }
+    fn can_seek(&self) -> bool {
+        self.can_seek()
+    }
+    fn seek(&mut self, seconds: f64) -> Result<()> {
+        self.seek(seconds)
+    }
+    fn next(&mut self) -> Result<Option<&[f32]>> {
+        self.next()
+    }
+}
+
+/// Converts interleaved samples to the device's rate, reusing its buffers (none when the rates
+/// match). What comes out is exactly as long as what went in, without the resampler's own delay
+/// before it or the silence it pads with after it: tracks that belong together stay together.
 pub struct Resampler {
     inner: Option<FftFixedIn<f32>>,
     pending: Vec<Vec<f32>>,
     output: Vec<Vec<f32>>,
+    /// Frames of delay still to leave out, frames taken in, and frames given out.
+    skip: usize,
+    taken: u64,
+    given: u64,
+    ratio: f64,
 }
 
 impl Resampler {
     pub fn new(from: u32, to: u32, channels: usize) -> Result<Self> {
         let inner = (from != to).then(|| FftFixedIn::new(from as usize, to as usize, 1024, 2, channels)).transpose()?;
         let output = inner.as_ref().map_or_else(Vec::new, |r| r.output_buffer_allocate(true));
-        Ok(Self { inner, pending: vec![Vec::new(); channels], output })
+        let skip = inner.as_ref().map_or(0, |r| r.output_delay());
+        Ok(Self { inner, pending: vec![Vec::new(); channels], output, skip, taken: 0, given: 0, ratio: f64::from(to) / f64::from(from) })
     }
 
-    pub fn push(&mut self, input: &[f32], out: &mut Vec<f32>) -> Result<()> {
-        let Some(r) = &mut self.inner else {
-            out.extend_from_slice(input);
+    pub fn push(&mut self, input: &[f32], out: &mut VecDeque<f32>) -> Result<()> {
+        if self.inner.is_none() {
+            out.extend(input);
             return Ok(());
-        };
+        }
         let channels = self.pending.len();
-        for frame in input.chunks(channels) {
+        for frame in input.chunks_exact(channels) {
             for (c, s) in frame.iter().enumerate() {
                 self.pending[c].push(*s);
             }
+            self.taken += 1;
         }
-        while self.pending[0].len() >= r.input_frames_next() {
+        while let Some(r) = &mut self.inner
+            && self.pending[0].len() >= r.input_frames_next()
+        {
             let n = r.input_frames_next();
             let chunk: Vec<&[f32]> = self.pending.iter().map(|p| &p[..n]).collect();
             let (_, frames) = r.process_into_buffer(&chunk, &mut self.output, None)?;
-            interleave(&self.output, frames, out);
             self.pending.iter_mut().for_each(|p| drop(p.drain(..n)));
+            self.give(frames, u64::MAX, out);
         }
         Ok(())
     }
 
-    pub fn flush(&mut self, out: &mut Vec<f32>) -> Result<()> {
-        if let Some(r) = &mut self.inner {
+    /// Hands out what was resampled, up to `end` frames in all.
+    fn give(&mut self, frames: usize, end: u64, out: &mut VecDeque<f32>) {
+        let from = self.skip.min(frames);
+        self.skip -= from;
+        let to = from + end.saturating_sub(self.given).min((frames - from) as u64) as usize;
+        interleave(&self.output, from..to, out);
+        self.given += (to - from) as u64;
+    }
+
+    /// Frames still to come out for what went in.
+    pub fn owed(&self) -> u64 {
+        if self.inner.is_none() { 0 } else { ((self.taken as f64 * self.ratio).round() as u64).saturating_sub(self.given) }
+    }
+
+    pub fn flush(&mut self, out: &mut VecDeque<f32>) -> Result<()> {
+        let end = (self.taken as f64 * self.ratio).round() as u64;
+        // The last of it comes out once enough silence has followed it in.
+        for _ in 0..16 {
+            let Some(r) = self.inner.as_mut().filter(|_| self.given < end) else { break };
             let chunk: Vec<&[f32]> = self.pending.iter().map(Vec::as_slice).collect();
-            let (_, frames) = r.process_partial_into_buffer(Some(&chunk), &mut self.output, None)?;
-            interleave(&self.output, frames, out);
+            let some = (!chunk[0].is_empty()).then_some(chunk.as_slice());
+            let (_, frames) = r.process_partial_into_buffer(some, &mut self.output, None)?;
             self.pending.iter_mut().for_each(Vec::clear);
+            self.give(frames, end, out);
         }
         Ok(())
     }
 }
 
-fn interleave(channels: &[Vec<f32>], frames: usize, out: &mut Vec<f32>) {
-    for i in 0..frames {
+fn interleave(channels: &[Vec<f32>], frames: std::ops::Range<usize>, out: &mut VecDeque<f32>) {
+    for i in frames {
         out.extend(channels.iter().map(|c| c[i]));
     }
 }

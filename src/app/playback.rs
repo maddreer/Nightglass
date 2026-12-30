@@ -9,9 +9,20 @@ use super::{Action, App, Source, then};
 use crate::cache;
 use crate::decode::Decoder;
 use crate::lastfm;
-use crate::player::{Cmd, Event};
+use crate::player::{Cmd, Event, Opened};
 use crate::queue::Repeat;
 use crate::tidal;
+
+/// What is to follow the playing track: which, over which, how loud, and with how much overlap.
+#[derive(Clone, PartialEq)]
+pub(super) struct Lined {
+    /// The track it follows, by id and by how many were sent before.
+    after: (u64, u64),
+    id: u64,
+    quality: tidal::Quality,
+    gain: f32,
+    fade: f32,
+}
 
 impl App {
     pub(super) fn play(&mut self, index: usize) {
@@ -25,8 +36,9 @@ impl App {
         self.restored = None;
         // Picking a track up again is still the same listen.
         if resume.is_none() {
-            self.scrobble();
+            self.scrobble(self.player.status.position());
         }
+        self.lined = None;
         self.queue.index = Some(index);
         self.message = None;
         let (dir, quality) = (self.cache.clone(), self.settings.quality);
@@ -37,17 +49,13 @@ impl App {
         self.rt.spawn_blocking(move || cache::evict(&evicting, crate::CACHE_BYTES));
         self.spawn(async move {
             let reader = crate::stream::track(&tidal, &dir, id, quality)?;
-            // Download the next track once this one is in, so it starts instantly without slowing this one.
-            if let Some(next) = next {
-                let download = reader.download();
-                tokio::spawn(async move {
-                    download.finished().await;
-                    crate::stream::track(&tidal, &dir, next, quality)
-                });
-            }
+            let download = reader.download();
             // Opening reads the stream's first bytes, so it happens here rather than on the audio thread.
             let decoder = tokio::task::spawn_blocking(move || Decoder::open(reader)).await??;
-            Ok(then(move |app| app.ready(id, Box::new(decoder), resume)))
+            Ok(then(move |app| {
+                app.download = Some(download);
+                app.ready(id, Box::new(decoder), resume)
+            }))
         });
     }
 
@@ -56,14 +64,16 @@ impl App {
         if self.queue.current().is_none_or(|t| t.id != id) {
             return;
         }
-        self.apply_gain();
+        let gain = self.queue.current().map_or(1.0, |t| self.gain(t));
         let (at, play) = resume.map_or((None, true), |(at, play)| (Some(at), play));
-        self.player.send(Cmd::Load(decoder, play));
+        self.player.send(Cmd::Load((decoder, gain), play, at.filter(|at| *at > 0.05)));
         self.sent = (Some(id), self.sent.1 + 1);
         self.tell_position_soon();
-        if let Some(seconds) = at {
-            self.player.send(Cmd::Seek(seconds));
-        }
+        self.listen();
+    }
+
+    /// The current track's listen begins, unless it is still going on.
+    fn listen(&mut self) {
         if self.listening.is_none()
             && let Some(track) = self.queue.current().cloned()
         {
@@ -72,6 +82,66 @@ impl App {
                 self.run(async move { lastfm.now_playing(&track).await });
             }
         }
+    }
+
+    /// Once a frame: opens what follows the playing track as soon as that one is downloaded, and has
+    /// it wait in line, so that it starts right as the last one ends, or fades in over it.
+    pub(super) fn line_up(&mut self) {
+        let (Some(tidal), Some(playing), Some(download)) = (self.tidal.clone(), self.queue.current(), self.download.clone()) else { return };
+        // Not before the player has the current one.
+        if self.restored.is_some() || self.sent.0 != Some(playing.id) {
+            return;
+        }
+        let index = if self.queue.repeat == Repeat::One { self.queue.index } else { self.queue.after() };
+        let wanted = index.and_then(|i| self.queue.tracks.get(i)).map(|next| {
+            // Next to each other on an album: one may run into the other already.
+            let together = self.settings.albums_whole && next.album_id.is_some() && next.album_id == playing.album_id && !self.queue.shuffled();
+            let short = playing.duration.min(next.duration) as f32 / 3.0;
+            let fade = if together || next.id == playing.id { 0.0 } else { self.settings.crossfade.min(short) };
+            Lined { after: (playing.id, self.sent.1), id: next.id, quality: self.settings.quality, gain: self.gain(next), fade }
+        });
+        if self.lined == wanted {
+            return;
+        }
+        if self.lined.is_some() {
+            self.player.send(Cmd::Next(None));
+        }
+        self.lined = wanted.clone();
+        let Some(wanted) = wanted else { return };
+        let dir = self.cache.clone();
+        self.spawn(async move {
+            // It doesn't slow the playing one down.
+            download.finished().await;
+            let reader = crate::stream::track(&tidal, &dir, wanted.id, wanted.quality)?;
+            let download = reader.download();
+            // The track may be gone from TIDAL; that is said when its turn comes.
+            let Ok(decoder) = tokio::task::spawn_blocking(move || Decoder::open(reader)).await? else { return Ok(then(|_| ())) };
+            Ok(then(move |app| {
+                if app.lined.as_ref() == Some(&wanted) {
+                    let opened: Opened = (Box::new(decoder), wanted.gain);
+                    app.player.send(Cmd::Next(Some((opened, wanted.fade))));
+                    app.coming = Some(download);
+                }
+            }))
+        });
+    }
+
+    /// The track lined up is heard now; the last one was left at `ended`.
+    fn advanced(&mut self, ended: f64) {
+        self.scrobble(ended);
+        let Some(lined) = self.lined.take() else { return };
+        let follows = if self.queue.repeat == Repeat::One { self.queue.index } else { self.queue.after() };
+        let at = follows.filter(|i| self.queue.tracks.get(*i).is_some_and(|t| t.id == lined.id));
+        self.queue.index = at.or_else(|| self.queue.tracks.iter().position(|t| t.id == lined.id));
+        self.sent = (Some(lined.id), self.sent.1 + 1);
+        if let Some(download) = self.coming.take() {
+            self.download = Some(download);
+        }
+        self.lyric_line = None;
+        let dir = self.cache.clone();
+        self.rt.spawn_blocking(move || cache::evict(&dir, crate::CACHE_BYTES));
+        self.listen();
+        self.tell_position_soon();
     }
 
     /// After a jump the media controls hear the new position even while the window is hidden and
@@ -88,14 +158,26 @@ impl App {
                 }
             }
             Event::Ended => self.next(),
+            Event::Advanced(ended) => self.advanced(ended),
+            // It is sent again with the next frame.
+            Event::Forgotten => self.lined = None,
             Event::Error(e) => self.fail(e),
         }
     }
 
-    /// The playing track's normalization, or none.
+    /// The scale that brings a track to TIDAL's loudness, if that is wanted.
+    fn gain(&self, track: &tidal::Track) -> f32 {
+        track.gain.filter(|_| self.settings.normalize).unwrap_or(1.0)
+    }
+
     pub(super) fn apply_gain(&self) {
-        let gain = self.queue.current().and_then(|t| t.gain).filter(|_| self.settings.normalize);
-        self.player.status.set_gain(gain.unwrap_or(1.0));
+        if let Some(t) = self.queue.current() {
+            self.player.send(Cmd::Gain(self.gain(t)));
+            // What waits to be heard has the old loudness: it is made again.
+            if self.restored.is_none() && self.download.as_ref().is_some_and(cache::Download::done) {
+                self.player.send(Cmd::Seek(self.player.status.position()));
+            }
+        }
     }
 
     pub(super) fn scrobbler(&self) -> Option<lastfm::LastFm> {
@@ -103,21 +185,21 @@ impl App {
     }
 
     /// A scrobble for the track that was playing, if enough of it played.
-    pub(super) fn finish_listening(&mut self) -> Option<impl Future<Output = Result<()>> + Send + 'static> {
-        let played = self.player.status.position();
+    pub(super) fn finish_listening(&mut self, played: f64) -> Option<impl Future<Output = Result<()>> + Send + 'static> {
         let (track, started) = self.listening.take()?;
         let lastfm = self.scrobbler()?;
         lastfm::counts(&track, played).then_some(async move { lastfm.scrobble(Some((&track, started))).await })
     }
 
-    fn scrobble(&mut self) {
-        if let Some(scrobble) = self.finish_listening() {
+    fn scrobble(&mut self, played: f64) {
+        if let Some(scrobble) = self.finish_listening(played) {
             self.run(scrobble);
         }
     }
 
     pub(super) fn stop(&mut self) {
-        self.scrobble();
+        self.scrobble(self.player.status.position());
+        self.lined = None;
         self.queue.index = None;
         self.player.send(Cmd::Stop);
     }

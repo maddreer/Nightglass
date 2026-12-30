@@ -145,6 +145,8 @@ fastframe_icons::icons! {
         Back => lucide "chevron-left",
         Forward => lucide "chevron-right",
         Down => lucide "chevron-down",
+        Equalizer => "equalizer",
+        Mini => "mini",
         Theater => lucide "maximize-2",
         Plus => lucide "plus",
         More => lucide "ellipsis",

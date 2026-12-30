@@ -27,7 +27,7 @@ pub fn surface_request(request: &str) -> Option<String> {
 /// The tray item, with playback controls in its menu.
 pub(super) fn tray(ctx: &egui::Context) -> Option<Tray> {
     let _ = CONTEXT.set(ctx.clone());
-    let menu = [("show", "Show Nightglass"), ("play", "Play / Pause"), ("next", "Next"), ("previous", "Previous"), ("quit", "Quit")];
+    let menu = [("show", "Show Nightglass"), ("mini", "Mini player"), ("play", "Play / Pause"), ("next", "Next"), ("previous", "Previous"), ("quit", "Quit")];
     let config = fastframe_tray::Config {
         id: "nightglass",
         title: "Nightglass".into(),
@@ -209,6 +209,10 @@ impl App {
             match event {
                 Event::Show => show = true,
                 Event::Toggle | Event::Menu("show") => (show, hide) = (self.hidden, !self.hidden),
+                Event::Menu("mini") => {
+                    actions.push(Action::Mini);
+                    show = self.hidden;
+                }
                 Event::Menu("play") => actions.push(Action::Toggle),
                 Event::Menu("next") => actions.push(Action::Next),
                 Event::Menu("previous") => actions.push(Action::Prev),
@@ -234,11 +238,20 @@ impl App {
                 ctx.send_viewport_cmd(command);
             }
         }
-        // Where the window is, to open there next time.
+        // Where the window is, to open there next time; not while it is becoming another one.
+        if ctx.input(|i| i.time) < self.settling {
+            return;
+        }
         ctx.input(|i| {
             let v = i.viewport();
             // On the whole screen it isn't anywhere of its own.
             if self.theater || v.fullscreen == Some(true) {
+                return;
+            }
+            if self.mini {
+                if let (Some(outer), Some(inner)) = (v.outer_rect, v.inner_rect) {
+                    self.settings.mini = Some([outer.min.x, outer.min.y, inner.width(), inner.height()]);
+                }
                 return;
             }
             self.settings.maximized = v.maximized.unwrap_or(false);

@@ -244,7 +244,7 @@ impl App {
     }
 
     /// Shuffle, previous, play, next and repeat, over the seek bar.
-    fn transport(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+    pub(super) fn transport(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let status = self.player.status.clone();
         ui.add_space(12.0);
         // A row as tall as the play button from the start, so every button centres on the same line.
@@ -314,6 +314,20 @@ impl App {
             save = true;
         }
         ui.add_space(6.0);
+        if icon_button(ui, Icon::Mini, 18.0, p().secondary).on_hover_text("Mini player (Ctrl+M)").clicked() {
+            actions.push(Action::Mini);
+        }
+        let ink = if self.settings.equalizer.on { p().accent } else { p().secondary };
+        let button = egui::Button::image(Icon::Equalizer.image(ink, 18.0)).frame(false).min_size(Vec2::splat(28.0));
+        let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let before = self.settings.equalizer;
+        let (button, _) =
+            egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, |ui| super::equalizer::menu(ui, &mut self.settings.equalizer));
+        clickable(button).on_hover_text("Equalizer");
+        if self.settings.equalizer != before {
+            status.equalizer.set(&self.settings.equalizer);
+            save = true;
+        }
         for (open, icon, hint, action) in [(self.queue_open, Icon::Queue, "Queue", Action::Queue), (self.lyrics_open, Icon::Lyrics, "Lyrics", Action::Lyrics)] {
             if icon_button(ui, icon, 18.0, if open { p().accent } else { p().secondary }).on_hover_text(hint).clicked() {
                 actions.push(action);
@@ -330,7 +344,10 @@ impl App {
                 }
             }
         });
-        ui.label(RichText::new(format).size(11.0).color(mood.map_or(p().dim, |_| Color32::from_white_alpha(150))));
+        // In a narrow window there is no room for it.
+        if ui.available_width() > 100.0 {
+            ui.label(RichText::new(format).size(11.0).color(mood.map_or(p().dim, |_| Color32::from_white_alpha(150))));
+        }
         if save {
             self.settings.save(&self.data);
         }

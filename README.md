@@ -9,11 +9,16 @@ A native TIDAL player for Windows and Linux, written in Rust, with 3D music visu
 After that Nightglass finds its own updates.
 
 - Lossless FLAC up to 24-bit/192 kHz, as your TIDAL plan allows
+- Gapless playback, and crossfade if you like, which leaves albums whole
+- A ten-band equalizer with nine curves to start from, and a switch to turn it off
+- A mini player that stays above other windows
 - Eight visualizers with floor reflections in 3D, in four colour modes; F11 fills the screen
 - Eight themes with real bending glass over your wallpaper or whatever is behind the window, and a switch to match [Kitsune UI](https://github.com/maddreer/Dynamio-Install)
 - Your library, search, playlists, queue, radio and synced lyrics
 - Discord status, Last.fm, media keys and the system's media controls
 - One small program: no browser or Electron inside
+
+![The mini player](docs/mini.jpg)
 
 | | |
 |---|---|
@@ -23,12 +28,15 @@ After that Nightglass finds its own updates.
 Nightglass is unofficial and not affiliated with TIDAL. It needs a paid TIDAL subscription, streams
 only, and uses TIDAL's private API, so TIDAL could stop it working at any time.
 
+![The equalizer](docs/equalizer.jpg)
+
 ## Keys
 
 | Key | What it does |
 |---|---|
 | F11 | Visualizer on the whole screen, or back |
 | V, C | Next style, next colours (lyrics view and full screen) |
+| Ctrl+M | Mini player, or back (double-clicking it does that too) |
 | Space | Play or pause |
 | Esc | Leave full screen, close the lyrics |
 

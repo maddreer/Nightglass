@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use fastframe_theme::Catalog;
 
 use crate::app::Action;
+use crate::equalizer::Curve;
 use crate::skin::{Behind, Glass, Look, Source};
 use crate::theme::{Palette, bold, p};
 use crate::tidal::Quality;
@@ -22,6 +23,11 @@ pub struct Settings {
     pub volume: f32,
     /// Scale each track to Tidal's reference loudness.
     pub normalize: bool,
+    /// For how many seconds one track runs into the next; none is gapless.
+    pub crossfade: f32,
+    /// An album played in order isn't faded: its tracks may belong together.
+    pub albums_whole: bool,
+    pub equalizer: Curve,
     /// Closing the window hides it in the tray rather than quitting.
     pub close_to_tray: bool,
     /// The output device by name, or the system default.
@@ -51,6 +57,8 @@ pub struct Settings {
     pub discord: bool,
     /// The window's outer position and inner size (x, y, width, height), while not maximized.
     pub window: Option<[f32; 4]>,
+    /// Where the mini player was, and its size.
+    pub mini: Option<[f32; 4]>,
     pub maximized: bool,
     /// Each kind of list page's sort, and whether it is reversed.
     pub sorts: HashMap<String, (Sort, bool)>,
@@ -62,6 +70,9 @@ impl Default for Settings {
             quality: Quality::Max,
             volume: 1.0,
             normalize: false,
+            crossfade: 0.0,
+            albums_whole: true,
+            equalizer: Curve::default(),
             close_to_tray: false,
             device: None,
             theme: None,
@@ -79,6 +90,7 @@ impl Default for Settings {
             updates: true,
             discord: false,
             window: None,
+            mini: None,
             maximized: false,
             sorts: HashMap::new(),
         }
@@ -229,7 +241,28 @@ fn cards(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, kitsune: bool
         });
         ui.separator();
         row(ui, "Normalize volume", "Play every track at about the same loudness, as Tidal does", |ui| switch(ui, &mut s.normalize));
+        ui.separator();
+        let mut fades = s.crossfade > 0.0;
+        row(ui, "Crossfade", "Each track fades into the next. Off, they follow each other without a gap", |ui| {
+            let before = fades;
+            switch(ui, &mut fades);
+            if fades != before {
+                s.crossfade = if fades { 5.0 } else { 0.0 };
+            }
+            if fades {
+                let mut seconds = f64::from(s.crossfade) - 1.0;
+                ui.label(RichText::new(format!("{:.0} s", s.crossfade)).color(p().text));
+                if crate::widgets::bar(ui, &mut seconds, 11.0, 140.0, true).changed() {
+                    s.crossfade = (seconds.round() + 1.0) as f32;
+                }
+            }
+        });
+        if fades {
+            ui.separator();
+            row(ui, "Keep albums whole", "Tracks that follow each other on an album play without a gap instead", |ui| switch(ui, &mut s.albums_whole));
+        }
     });
+    card(ui, "Equalizer", |ui| crate::app::equalizer::panel(ui, &mut s.equalizer));
     card(ui, "Window", |ui| {
         row(ui, "Close to tray", "Closing the window keeps Nightglass playing in the system tray", |ui| switch(ui, &mut s.close_to_tray));
     });

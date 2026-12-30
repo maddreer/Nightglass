@@ -7,6 +7,8 @@ mod cache;
 mod decode;
 mod dialogs;
 mod discord;
+mod engine;
+mod equalizer;
 mod fonts;
 mod glass;
 mod json;
@@ -108,11 +110,12 @@ fn main() -> Result<()> {
             let player = Player::start(None, move |e| {
                 let _ = tx.send(e);
             });
-            player.send(Cmd::Load(Box::new(decode::Decoder::open(reader)?), true));
+            player.send(Cmd::Load((Box::new(decode::Decoder::open(reader)?), 1.0), true, None));
             loop {
                 match rx.recv_timeout(Duration::from_secs(1)) {
                     Ok(Event::Ended) | Err(RecvTimeoutError::Disconnected) => break,
                     Ok(Event::Error(e)) => bail!(e),
+                    Ok(Event::Advanced(_) | Event::Forgotten) => {}
                     Err(RecvTimeoutError::Timeout) => {
                         let (_, format) = player.status.format.lock().unwrap().clone();
                         print!("\r{:>5.0}s {format}", player.status.position());
