@@ -2,7 +2,9 @@
 
 A native TIDAL player for Windows and Linux, written in Rust, with 3D music visualizers.
 
-![The 3D skyline on the whole screen](docs/skyline.jpg)
+[![Highlights from the Nightglass video](docs/promo.webp)](https://github.com/maddreer/Nightglass/blob/main/docs/Nightglass-promo.mp4)
+
+**[▶ Watch the full video, with sound](https://github.com/maddreer/Nightglass/blob/main/docs/Nightglass-promo.mp4)** (46 seconds)
 
 **[Download the Windows installer](https://github.com/maddreer/Nightglass/raw/builds/Nightglass-Setup.exe)**
 (Windows 10 or 11, 64-bit). It isn't code-signed, so Windows may warn: choose **More info > Run anyway**.
@@ -24,6 +26,8 @@ After that Nightglass finds its own updates.
 |---|---|
 | ![The Wave theme](docs/wave.jpg) | ![The Coast theme](docs/coast.jpg) |
 | ![The Bloom theme](docs/bloom.jpg) | ![The 3D ring](docs/ring.jpg) |
+
+![The 3D skyline on the whole screen](docs/skyline.jpg)
 
 ## Works with Kitsune UI
 
