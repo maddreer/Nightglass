@@ -40,3 +40,7 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 
 ## 0.6.2
 - What moves behind the window moves smoothly: up to 60 pictures a second instead of 15. The graphics card now copies, shrinks and blurs them.
+
+## 0.6.3
+- New versions are found within minutes: Nightglass looks every ten minutes while it is open, not only when it starts, and never gets an outdated answer.
+- They are downloaded in the background and installed when Nightglass closes, or right away with the button. The Updates switch in the settings turns that off.

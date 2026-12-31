@@ -50,6 +50,8 @@ VIAddVersionKey "LegalCopyright" "MIT licence, based on Riptide by pherber3"
 !insertmacro MUI_LANGUAGE "English"
 
 Var Updating
+; Nightglass was closed rather than asked to update: it stays closed.
+Var Later
 ; A program that is running can't be replaced or removed.
 !macro WAIT_CLOSED
   StrCpy $1 0
@@ -81,6 +83,11 @@ Function .onInit
   ${GetOptions} $0 "/UPDATE" $1
   ${IfNot} ${Errors}
     StrCpy $Updating 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/LATER" $1
+  ${IfNot} ${Errors}
+    StrCpy $Later 1
   ${EndIf}
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
@@ -120,6 +127,7 @@ SectionEnd
 
 Section "-Start again"
   ${If} $Updating == 1
+  ${AndIf} $Later != 1
     SetOutPath "$INSTDIR"
     Exec '"$INSTDIR\nightglass.exe"'
   ${EndIf}

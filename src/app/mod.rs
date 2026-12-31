@@ -332,6 +332,7 @@ impl App {
         if app.settings.updates {
             app.check_updates();
         }
+        app.keep_checking();
         let session = tidal::session_path(&app.data);
         if session.exists() {
             app.sign_in(async move { Tidal::load(&session).await });
@@ -670,7 +671,10 @@ impl App {
                 self.after_that = Some((self.ctx.input(|i| i.time) + 0.4, Action::Mini));
             }
             Action::Mini => self.set_mini(!self.mini),
-            Action::CheckUpdates => self.check_updates(),
+            Action::CheckUpdates => {
+                crate::updates::note("Looking for a new version...");
+                self.check_updates();
+            }
             Action::Update => self.install_update(),
             Action::Lyrics => {
                 (self.lyrics_open, self.lyric_line) = (!self.lyrics_open, None);
@@ -692,6 +696,10 @@ impl eframe::App for App {
         self.save_state();
         if let Some(scrobble) = self.finish_listening(self.player.status.position()) {
             let _ = self.rt.block_on(tokio::time::timeout(Duration::from_secs(3), scrobble));
+        }
+        // Last, as the setup waits only so long for the app to be gone.
+        if let Some((release, _)) = self.update.take().filter(|_| self.settings.updates) {
+            let _ = release.start(false);
         }
     }
 
@@ -814,36 +822,75 @@ impl App {
         });
     }
 
-    /// Looks for a newer version. A look that fails says so only in the settings.
+    /// Looks for a newer version. A look that fails says so only in the settings. If updates are on,
+    /// what it finds is downloaded too, to be installed when the app closes.
     fn check_updates(&mut self) {
-        crate::updates::note("Looking for a new version...");
         self.spawn(async {
             let found = crate::updates::check().await;
             Ok(then(move |app| match found {
-                Ok(Some(release)) => {
-                    crate::updates::note(format!("Version {} is ready: the button is at the top of the window", release.version));
-                    app.update = Some((release, false));
-                }
+                Ok(Some(release)) => app.found_update(release),
                 Ok(None) => crate::updates::note("This is the newest version"),
                 Err(e) => crate::updates::note(format!("Couldn't look for a new version: {e:#}")),
             }))
         });
     }
 
-    /// Downloads the new version's setup and makes way for it, or shows its page where this copy
+    fn found_update(&mut self, mut release: crate::updates::Release) {
+        // Known already, and here or on its way.
+        if let Some((known, coming)) = &self.update
+            && (*coming || known.version == release.version)
+        {
+            return crate::updates::note(known.words());
+        }
+        let version = release.version.clone();
+        crate::updates::note(release.words());
+        self.update = Some((release.clone(), false));
+        if self.settings.updates {
+            self.spawn(async move {
+                // The button tries again, and says what is wrong.
+                let here = release.fetch().await.unwrap_or(false);
+                Ok(then(move |app| {
+                    if here && app.update.as_ref().is_some_and(|(known, coming)| !coming && known.version == version) {
+                        crate::updates::note(release.words());
+                        app.update = Some((release, false));
+                    }
+                }))
+            });
+        }
+    }
+
+    /// Looks for a newer version every now and then, for as long as the app runs.
+    fn keep_checking(&self) {
+        self.spawn(async {
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            Ok(then(|app| {
+                if app.settings.updates {
+                    app.check_updates();
+                }
+                app.keep_checking();
+            }))
+        });
+    }
+
+    /// Gets the new version's setup and makes way for it, or shows its page where this copy
     /// can't be replaced.
     fn install_update(&mut self) {
         let Some((release, coming)) = &mut self.update else { return };
         if std::mem::replace(coming, true) {
             return;
         }
-        let release = release.clone();
+        let mut release = release.clone();
         self.spawn(async move {
-            let started = crate::updates::install(&release).await;
+            let started = match release.fetch().await {
+                Ok(true) => release.start(true).map(|()| true),
+                other => other,
+            };
             Ok(then(move |app| {
                 app.update = Some((release.clone(), false));
                 match started {
                     Ok(true) => {
+                        // Not once more on the way out.
+                        app.update = None;
                         app.quitting = true;
                         app.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
