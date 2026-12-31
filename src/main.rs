@@ -9,6 +9,8 @@ mod dialogs;
 mod discord;
 mod engine;
 mod equalizer;
+#[cfg(windows)]
+mod eye;
 mod fonts;
 mod glass;
 mod json;

@@ -54,6 +54,10 @@ pub struct Picture {
     /// As it is, and blurred. RGBA.
     pub clear: Vec<u8>,
     pub soft: Vec<u8>,
+    /// The blur (in its own pixels) that is still to be made, where `soft` is empty.
+    pub sigma: f32,
+    /// It is BGRA instead, as screens are.
+    pub bgra: bool,
     /// The part of the screen it shows, in pixels. None: it is spread over the window.
     pub at: Option<[i32; 4]>,
     /// The glass's colour is in it already.
@@ -71,27 +75,33 @@ pub fn make(order: &Order) -> Picture {
     finish(width, height, clear, at, blur * dense, veiled == Some(true))
 }
 
-/// What is on the screen (BGRA, `w` x `h`) as a picture for glass over other windows: their words
-/// would be as sharp as the ones on it, so it is never quite clear.
+/// What is on the screen (BGRA, `w` x `h`, of `at`) as a picture for glass over other windows: their
+/// words would be as sharp as the ones on it, so it is never quite clear. The graphics card blurs it.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn from_screen(pixels: &[u8], w: usize, h: usize, at: [i32; 4], order: &Order) -> Picture {
-    let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
-    let mut half = Vec::with_capacity(hw * hh);
+pub fn from_screen(pixels: Vec<u8>, w: usize, h: usize, at: [i32; 4], order: &Order) -> Picture {
+    let sigma = order.blur.max(4.33) * order.scale * w as f32 / at[2].max(1) as f32;
+    Picture { width: w, height: h, clear: pixels, soft: Vec::new(), sigma, bgra: true, at: Some(at), veiled: false }
+}
+
+/// Four bytes a pixel, half as wide and as high.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn halved(pixels: &[u8], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
+    let (hw, hh) = (w / 2, h / 2);
+    let mut half = Vec::with_capacity(hw * hh * 4);
     for y in 0..hh {
-        for x in 0..hw {
-            let corner = |dx: usize, dy: usize| ((2 * y + dy).min(h - 1) * w + (2 * x + dx).min(w - 1)) * 4;
-            let four = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
-            half.push([2, 1, 0].map(|k| (four.iter().map(|i| u32::from(pixels[i + k])).sum::<u32>() / 4) as u8));
+        let (one, two) = (&pixels[2 * y * w * 4..][..w * 4], &pixels[(2 * y + 1) * w * 4..][..w * 4]);
+        for (a, b) in one.chunks_exact(8).zip(two.chunks_exact(8)) {
+            half.extend((0..4).map(|k| ((u32::from(a[k]) + u32::from(a[k + 4]) + u32::from(b[k]) + u32::from(b[k + 4])) / 4) as u8));
         }
     }
-    finish(hw, hh, half, Some(at), order.blur.max(4.33) * order.scale * 0.5, false)
+    (half, hw, hh)
 }
 
 fn finish(width: usize, height: usize, clear: Pixels, at: Option<[i32; 4]>, sigma: f32, veiled: bool) -> Picture {
     let mut soft = clear.clone();
     blurred(&mut soft, width, height, sigma);
     let rgba = |px: Pixels| px.into_iter().flat_map(|[r, g, b]| [r, g, b, 255]).collect();
-    Picture { width, height, clear: rgba(clear), soft: rgba(soft), at, veiled }
+    Picture { width, height, clear: rgba(clear), soft: rgba(soft), sigma: 0.0, bgra: false, at, veiled }
 }
 
 /// The picture asked for; the last part says that it is a sheet, and whether it is ready as it is.
@@ -295,11 +305,12 @@ mod tests {
         let order = Order { from: From::Through, look: Look::Wave, accent: Color32::WHITE, blur: 0.0, scale: 1.0 };
         // Blue on the left, red on the right, in the screen's order of colours.
         let px: Vec<u8> = (0..80 * 41).flat_map(|i| if i % 80 < 40 { [255, 0, 0, 0] } else { [0, 0, 255, 0] }).collect();
-        let p = from_screen(&px, 80, 41, [-80, 5, 80, 41], &order);
+        let (half, w, h) = halved(&px, 80, 41);
+        let p = from_screen(half, w, h, [-80, 5, 80, 41], &order);
         assert_eq!((p.width, p.height, p.at, p.clear.len()), (40, 20, Some([-80, 5, 80, 41]), 40 * 20 * 4));
-        assert_eq!((&p.clear[..4], &p.clear[39 * 4..40 * 4]), (&[0, 0, 255, 255][..], &[255, 0, 0, 255][..]));
-        // Never sharp.
-        assert!(p.soft[19 * 4] > 40 && p.soft[19 * 4 + 2] > 40);
+        assert_eq!((&p.clear[..3], &p.clear[39 * 4..39 * 4 + 3]), (&[255, 0, 0][..], &[0, 0, 255][..]));
+        // Never sharp: half of the least blur, for half the size.
+        assert!(p.bgra && p.soft.is_empty() && (p.sigma - 2.165).abs() < 0.001);
     }
 
     #[test]

@@ -47,14 +47,18 @@ mod here {
     };
 
     use super::{NEVER, Wish};
-    use crate::{backdrop, glass};
+    use crate::{backdrop, eye, glass};
 
     static WISH: Mutex<Option<Wish>> = Mutex::new(None);
     static CHANGED: Condvar = Condvar::new();
     /// How often it looks whether something behind the window is different, and how often a live
     /// picture is taken.
     const LOOK: Duration = Duration::from_millis(400);
-    const LIVE: Duration = Duration::from_millis(66);
+    const LIVE: Duration = Duration::from_micros(15_500);
+    /// The same where the graphics card's own pictures can't be had, which is a lot more work.
+    const SLOW: Duration = Duration::from_millis(40);
+    /// How long to wait before the card is asked again, after the screen was locked or its settings changed.
+    const AGAIN: Duration = Duration::from_secs(1);
     /// A still picture gets old even when no window moved: pages load and lists scroll.
     const OLD: Duration = Duration::from_secs(4);
     /// How far around the window a live picture reaches, for what the rim bends in.
@@ -80,20 +84,21 @@ mod here {
     fn watch(window: HWND, ctx: &egui::Context) {
         let (mut done, mut seen, mut taken): (Option<Wish>, u64, Option<Instant>) = (None, 0, None);
         let mut hidden = false;
+        let mut live = Live::default();
         loop {
             let now = {
                 let wish = WISH.lock().unwrap();
                 match wish.as_ref() {
                     Some(w) => {
-                        let wait = if w.live { LIVE } else { LOOK };
-                        // A new wish is seen to at once.
-                        if done.as_ref() == Some(w) { CHANGED.wait_timeout(wish, wait).unwrap().0.clone() } else { wish.clone() }
+                        // A new wish is seen to at once, and what moves has a pace of its own.
+                        if done.as_ref() == Some(w) && !w.live { CHANGED.wait_timeout(wish, LOOK).unwrap().0.clone() } else { wish.clone() }
                     }
                     None => {
                         if std::mem::take(&mut hidden) {
                             leave_out(window, false);
                         }
                         (done, taken) = (None, None);
+                        live = Live::default();
                         CHANGED.wait(wish).unwrap().clone()
                     }
                 }
@@ -106,17 +111,26 @@ mod here {
             if hidden && !now.live {
                 leave_out(window, false);
                 hidden = false;
+                live = Live::default();
             }
             let Some(place) = shown(window) else {
                 std::thread::sleep(LOOK / 2);
                 continue;
             };
             // Windows over this one would be in the picture. The last one stays until they are gone.
-            if covered(window, &place) {
+            // Asking takes a while, so a live picture does so now and then.
+            if live.asked.is_none_or(|t| t.elapsed() > LOOK / 4) {
+                live.asked = Some(Instant::now());
+                live.covered = covered(window, &place);
+            }
+            if !now.live {
+                live.asked = None;
+            }
+            if live.covered {
                 std::thread::sleep(LOOK / 2);
                 continue;
             }
-            let others = signature(window);
+            let others = if now.live { 0 } else { signature(window) };
             let fresh = done.as_ref() != Some(&now);
             if !now.live && !fresh && others == seen && taken.is_some_and(|t| t.elapsed() < OLD) {
                 continue;
@@ -135,24 +149,101 @@ mod here {
                 }
                 hidden = true;
             }
-            let monitor = monitor(window);
-            let area = if now.live {
-                let a = RECT { left: place.left - AROUND, top: place.top - AROUND, right: place.right + AROUND, bottom: place.bottom + AROUND };
-                RECT { left: a.left.max(monitor.left), top: a.top.max(monitor.top), right: a.right.min(monitor.right), bottom: a.bottom.min(monitor.bottom) }
-            } else {
-                monitor
-            };
-            let pixels = picture(&area);
-            if !now.live {
-                leave_out(window, false);
-                hidden = false;
+            if now.live {
+                live.step(window, &place, &now, fresh, ctx);
+                done = Some(now);
+                continue;
             }
+            let area = monitor(window);
+            let pixels = picture(&area);
+            leave_out(window, false);
+            hidden = false;
             if let Some(pixels) = pixels {
-                let (w, h) = ((area.right - area.left) as usize, (area.bottom - area.top) as usize);
-                glass::show(backdrop::from_screen(&pixels, w, h, [area.left, area.top, w as i32, h as i32], &now.order));
-                ctx.request_repaint();
+                show(backdrop::halved(&pixels, (area.right - area.left) as usize, (area.bottom - area.top) as usize), &area, &now, ctx);
             }
             (done, seen, taken) = (Some(now), others, Some(Instant::now()));
+        }
+    }
+
+    fn show((pixels, w, h): (Vec<u8>, usize, usize), area: &RECT, wish: &Wish, ctx: &egui::Context) {
+        let at = [area.left, area.top, area.right - area.left, area.bottom - area.top];
+        glass::show(backdrop::from_screen(pixels, w, h, at, &wish.order));
+        ctx.request_repaint();
+    }
+
+    /// What a live picture needs from one to the next.
+    #[derive(Default)]
+    struct Live {
+        /// Looks at the monitor with this handle.
+        eye: Option<(isize, eye::Eye)>,
+        /// When that last failed.
+        failed: Option<Instant>,
+        tries: u32,
+        asked: Option<Instant>,
+        covered: bool,
+        /// The last picture and where it was: the same one again isn't worth drawing.
+        last: Vec<u8>,
+        at: [i32; 4],
+        shown: Option<Instant>,
+    }
+
+    impl Live {
+        fn step(&mut self, window: HWND, place: &RECT, wish: &Wish, fresh: bool, ctx: &egui::Context) {
+            let all = monitor(window);
+            let a = RECT {
+                left: (place.left - AROUND).max(all.left),
+                top: (place.top - AROUND).max(all.top),
+                right: (place.right + AROUND).min(all.right),
+                bottom: (place.bottom + AROUND).min(all.bottom),
+            };
+            // Whole pairs of pixels, counted from the monitor's corner: nothing flickers as the window moves.
+            let (x, y) = ((a.left - all.left) & !1, (a.top - all.top) & !1);
+            let (w, h) = ((a.right - all.left - x) & !1, (a.bottom - all.top - y) & !1);
+            if w < 4 || h < 4 {
+                return std::thread::sleep(LOOK / 4);
+            }
+            // Another wish needs a picture even of the same.
+            if fresh {
+                self.at = [0; 4];
+            }
+            let area = RECT { left: all.left + x, top: all.top + y, right: all.left + x + w, bottom: all.top + y + h };
+            let at = [area.left, area.top, w, h];
+            // SAFETY: which monitor a window is on.
+            let handle = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) } as isize;
+            if self.eye.as_ref().is_some_and(|(on, _)| *on != handle) {
+                self.eye = None;
+            }
+            if self.eye.is_none() && self.failed.is_none_or(|t| t.elapsed() > AGAIN * self.tries) {
+                match eye::Eye::open(handle) {
+                    Ok(eye) => (self.eye, self.failed) = (Some((handle, eye)), None),
+                    // Some never can: those are asked less and less.
+                    Err(_) => (self.failed, self.tries) = (Some(Instant::now()), (self.tries * 2).clamp(1, 60)),
+                }
+            }
+            let got = match &mut self.eye {
+                Some((_, eye)) => match eye.look(if eye.ready() && at != self.at { 0 } else { 30 }) {
+                    Ok(new) if new || eye.ready() && at != self.at => eye.half([x as u32, y as u32, w as u32, h as u32]),
+                    Ok(_) => return,
+                    Err(e) => Err(e),
+                }
+                .map_err(|_| (self.eye, self.failed) = (None, Some(Instant::now())))
+                .ok(),
+                None => picture(&area).map(|px| backdrop::halved(&px, w as usize, h as usize).0),
+            };
+            if let Some(pixels) = got.filter(|px| at != self.at || *px != self.last) {
+                if self.eye.is_some() {
+                    self.tries = 0;
+                }
+                self.last.clone_from(&pixels);
+                self.at = at;
+                show((pixels, w as usize / 2, h as usize / 2), &area, wish, ctx);
+            }
+            // Not faster than the eye follows.
+            let pace = if self.eye.is_some() { LIVE } else { SLOW };
+            if let Some(rest) = self.shown.and_then(|t| pace.checked_sub(t.elapsed())) {
+                std::thread::sleep(rest);
+            }
+            self.shown = Some(Instant::now());
         }
     }
 

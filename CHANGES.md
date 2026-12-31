@@ -37,3 +37,6 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 
 ## 0.6.1
 - The cover in Kitsune UI and Windows' media controls no longer gets stuck on the last song's: a song is announced together with its own cover, and the next one's is fetched ahead of time.
+
+## 0.6.2
+- What moves behind the window moves smoothly: up to 60 pictures a second instead of 15. The graphics card now copies, shrinks and blurs them.

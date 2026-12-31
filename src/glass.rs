@@ -178,6 +178,12 @@ struct Card {
     clear: glow::Texture,
     soft: glow::Texture,
     ready: bool,
+    /// What blurs a picture over here: its program, a texture for the way across, and what it draws to.
+    blur: glow::Program,
+    across: glow::Texture,
+    canvas: glow::Framebuffer,
+    /// The size and kind of the pictures the textures were made for.
+    made: (i32, i32, bool),
 }
 
 const VERTEX: &str = "
@@ -265,6 +271,27 @@ void main() {
     color = vec4(clamp(c, 0.0, 1.0) * seen, seen);
 }";
 
+/// One way of a round blur: the means of pairs of pixels, weighed by how far off they are.
+const BLUR: &str = "
+precision highp float;
+out vec4 color;
+uniform sampler2D source;
+uniform vec2 pixel, way;
+uniform float sigma;
+void main() {
+    vec2 at = gl_FragCoord.xy * pixel;
+    vec3 sum = texture(source, at).rgb;
+    float all = 1.0;
+    for (float i = 1.0; i < min(3.0 * sigma + 1.0, 60.0); i += 2.0) {
+        float a = exp(-0.5 * i * i / (sigma * sigma));
+        float b = exp(-0.5 * (i + 1.0) * (i + 1.0) / (sigma * sigma));
+        vec2 off = way * pixel * (i + b / (a + b));
+        sum += (texture(source, at + off).rgb + texture(source, at - off).rgb) * (a + b);
+        all += 2.0 * (a + b);
+    }
+    color = vec4(sum / all, 1.0);
+}";
+
 impl Card {
     fn new(gl: &glow::Context) -> Result<Self, String> {
         let version = egui_glow::ShaderVersion::get(gl);
@@ -272,9 +299,9 @@ impl Card {
             return Err("too old a graphics driver".into());
         }
         // SAFETY: OpenGL calls on the context that egui draws with, on its thread.
-        unsafe {
+        let program = |fragment: &str| unsafe {
             let program = gl.create_program()?;
-            for (kind, text) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, FRAGMENT)] {
+            for (kind, text) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, fragment)] {
                 let shader = gl.create_shader(kind)?;
                 gl.shader_source(shader, &format!("{}\n{text}", version.version_declaration()));
                 gl.compile_shader(shader);
@@ -285,35 +312,107 @@ impl Card {
                 gl.delete_shader(shader);
             }
             gl.link_program(program);
-            if !gl.get_program_link_status(program) {
-                return Err(gl.get_program_info_log(program));
-            }
-            Ok(Self { program, corners: gl.create_vertex_array()?, clear: gl.create_texture()?, soft: gl.create_texture()?, ready: false })
+            if gl.get_program_link_status(program) { Ok(program) } else { Err(gl.get_program_info_log(program)) }
+        };
+        let (glass, blur) = (program(FRAGMENT)?, program(BLUR)?);
+        // SAFETY: as above.
+        unsafe {
+            Ok(Self {
+                program: glass,
+                corners: gl.create_vertex_array()?,
+                clear: gl.create_texture()?,
+                soft: gl.create_texture()?,
+                ready: false,
+                blur,
+                across: gl.create_texture()?,
+                canvas: gl.create_framebuffer()?,
+                made: (0, 0, false),
+            })
         }
     }
 
     fn load(&mut self, gl: &glow::Context, picture: &Picture) {
-        // SAFETY: as above; both pictures are width x height x 4 bytes.
+        let (w, h) = (picture.width as i32, picture.height as i32);
+        let blur = picture.soft.is_empty();
+        // Of the same size as the last one, it goes where that was: moving pictures are quick then.
+        let same = self.made == (w, h, blur);
+        self.made = (w, h, blur);
+        let layout = if picture.bgra { glow::BGRA } else { glow::RGBA };
+        // SAFETY: as above; each picture that is there is width x height x 4 bytes.
         unsafe {
-            for (texture, pixels) in [(self.clear, &picture.clear), (self.soft, &picture.soft)] {
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            for (texture, pixels) in [(self.across, None), (self.soft, Some(&picture.soft).filter(|_| !blur)), (self.clear, Some(&picture.clear))] {
                 gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-                let (w, h) = (picture.width as i32, picture.height as i32);
-                let data = glow::PixelUnpackData::Slice(Some(pixels));
-                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE, data);
-                // The rim squeezes many of its pixels into one.
-                gl.generate_mipmap(glow::TEXTURE_2D);
-                for (name, value) in [
-                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
-                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-                ] {
-                    gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
+                let data = glow::PixelUnpackData::Slice(pixels.map(Vec::as_slice));
+                if same {
+                    if pixels.is_some() {
+                        gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, w, h, layout, glow::UNSIGNED_BYTE, data);
+                    }
+                } else {
+                    gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, layout, glow::UNSIGNED_BYTE, data);
+                    let small = if texture == self.across { glow::LINEAR } else { glow::LINEAR_MIPMAP_LINEAR };
+                    for (name, value) in [
+                        (glow::TEXTURE_MIN_FILTER, small),
+                        (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                    ] {
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
+                    }
                 }
+                // The rim squeezes many of its pixels into one.
+                if pixels.is_some() {
+                    gl.generate_mipmap(glow::TEXTURE_2D);
+                }
+            }
+            if blur {
+                self.soften(gl, w, h, picture.sigma.max(0.1));
             }
         }
         self.ready = true;
+    }
+
+    /// Blurs `clear` into `soft`, first across and then down.
+    unsafe fn soften(&self, gl: &glow::Context, w: i32, h: i32, sigma: f32) {
+        // SAFETY: as above. What egui had set for its drawing is put back.
+        unsafe {
+            let before = gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
+            let mut view = [0; 4];
+            gl.get_parameter_i32_slice(glow::VIEWPORT, &mut view);
+            let cut = gl.is_enabled(glow::SCISSOR_TEST);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::BLEND);
+            // Plain numbers in and out, as the picture came.
+            let srgb = gl.is_enabled(glow::FRAMEBUFFER_SRGB);
+            if srgb {
+                gl.disable(glow::FRAMEBUFFER_SRGB);
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.canvas));
+            gl.viewport(0, 0, w, h);
+            gl.use_program(Some(self.blur));
+            gl.bind_vertex_array(Some(self.corners));
+            gl.active_texture(glow::TEXTURE0);
+            let at = |name: &str| gl.get_uniform_location(self.blur, name);
+            gl.uniform_1_i32(at("source").as_ref(), 0);
+            gl.uniform_2_f32(at("pixel").as_ref(), 1.0 / w as f32, 1.0 / h as f32);
+            gl.uniform_1_f32(at("sigma").as_ref(), sigma);
+            for (from, to, x, y) in [(self.clear, self.across, 1.0, 0.0), (self.across, self.soft, 0.0, 1.0)] {
+                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(to), 0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(from));
+                gl.uniform_2_f32(at("way").as_ref(), x, y);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, before);
+            gl.viewport(view[0], view[1], view[2], view[3]);
+            if cut {
+                gl.enable(glow::SCISSOR_TEST);
+            }
+            if srgb {
+                gl.enable(glow::FRAMEBUFFER_SRGB);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.soft));
+            gl.generate_mipmap(glow::TEXTURE_2D);
+        }
     }
 }
 
@@ -334,7 +433,10 @@ fn draw(gl: &glow::Context, v: &Values) {
     }
     if !card.ready {
         // Black until the first picture is there, a moment after the start.
-        card.load(gl, &Picture { width: 1, height: 1, clear: vec![12, 12, 16, 255], soft: vec![20, 20, 26, 255], at: None, veiled: false });
+        card.load(
+            gl,
+            &Picture { width: 1, height: 1, clear: vec![12, 12, 16, 255], soft: vec![20, 20, 26, 255], sigma: 0.0, bgra: false, at: None, veiled: false },
+        );
     }
     // SAFETY: as above. egui sets its own state again after a callback.
     unsafe {
@@ -381,6 +483,9 @@ pub fn close(gl: &glow::Context) {
             gl.delete_vertex_array(card.corners);
             gl.delete_texture(card.clear);
             gl.delete_texture(card.soft);
+            gl.delete_program(card.blur);
+            gl.delete_texture(card.across);
+            gl.delete_framebuffer(card.canvas);
         }
     }
 }
