@@ -144,6 +144,11 @@ pub struct App {
     controls: np::NowPlaying,
     /// The playing track's cover, as its id there and its file once it has one.
     cover_file: (Option<String>, Option<PathBuf>),
+    /// Until when that file is waited for, the next track's cover that was asked for, and the picture
+    /// for a track without one.
+    cover_wait: Option<std::time::Instant>,
+    cover_next: Option<String>,
+    cover_none: Option<PathBuf>,
     /// The track last sent to the player, which trails the queue while the next one loads, and how
     /// many were sent.
     sent: (Option<u64>, u64),
@@ -234,6 +239,7 @@ impl App {
         let cache = home.join("cache");
         std::fs::create_dir_all(&cache)?;
         let art_dir = cache.join("art");
+        let cover_none = crate::art::own(&art_dir);
         let evicting = (cache.clone(), art_dir.clone());
         rt.spawn_blocking(move || {
             let _ = cache::evict(&evicting.0, crate::CACHE_BYTES);
@@ -275,6 +281,9 @@ impl App {
             player,
             controls,
             cover_file: (None, None),
+            cover_wait: None,
+            cover_next: None,
+            cover_none,
             sent: (None, 0),
             lined: None,
             coming: None,

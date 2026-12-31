@@ -34,3 +34,6 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 - A ten-band equalizer in the player bar and the settings, with a switch. It turns everything down as far as the loudest band goes up, so nothing distorts.
 - A mini player (Ctrl+M) that stays above other windows. The wheel over it turns the volume.
 - Resuming a song from last time starts right where it was left, without a snippet of its beginning first.
+
+## 0.6.1
+- The cover in Kitsune UI and Windows' media controls no longer gets stuck on the last song's: a song is announced together with its own cover, and the next one's is fetched ahead of time.

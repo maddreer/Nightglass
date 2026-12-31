@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::sync::atomic::Ordering::Relaxed;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use fastframe_now_playing as np;
@@ -23,6 +23,9 @@ pub(super) struct Lined {
     gain: f32,
     fade: f32,
 }
+
+/// How long a new track waits for its cover before the system is told of it without.
+const COVER_WAIT: Duration = Duration::from_secs(4);
 
 impl App {
     pub(super) fn play(&mut self, index: usize) {
@@ -262,16 +265,28 @@ impl App {
         let cover = current.and_then(|t| t.cover.clone());
         if self.cover_file.0 != cover {
             self.cover_file = (cover.clone(), None);
+            self.cover_wait = None;
             if let Some(uri) = tidal::image(cover.as_deref(), 640) {
+                self.cover_wait = Some(Instant::now() + COVER_WAIT);
                 let dir = self.cache.join("art");
                 self.spawn(async move {
                     let file = crate::art::file(dir, uri).await;
                     Ok(super::then(move |app| {
                         if app.cover_file.0 == cover {
                             app.cover_file.1 = file;
+                            app.cover_wait = None;
                         }
                     }))
                 });
+            }
+        }
+        // The next track's cover is there before its turn.
+        let next = self.queue.after().and_then(|i| self.queue.tracks.get(i)).and_then(|t| t.cover.clone());
+        if self.cover_wait.is_none() && self.cover_next != next {
+            self.cover_next = next.clone();
+            if let Some(uri) = tidal::image(next.as_deref(), 640) {
+                let dir = self.cache.join("art");
+                self.rt.spawn(crate::art::file(dir, uri));
             }
         }
         // The controls are told every frame; they pass on what changed, and the position now and
@@ -288,11 +303,19 @@ impl App {
             artists: vec![t.artist.clone()],
             album: t.album.clone(),
             duration: Some(Duration::from_secs(t.duration.into())),
-            art_file: self.cover_file.1.clone(),
+            // Without one of its own it gets Nightglass's, or it would keep the last track's.
+            art_file: self.cover_file.1.clone().or_else(|| self.cover_none.clone()),
             art_url: tidal::image(t.cover.as_deref(), 640),
             ..Default::default()
         });
-        self.controls.update(np::State { playback, track, position: Duration::from_secs_f64(at.max(0.0)), ..Default::default() });
+        // A track is announced together with its cover. Windows goes on showing the last cover until it
+        // is given another, and some of what reads it (Kitsune UI) looks only once, as the title changes.
+        let left = self.cover_wait.map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()));
+        if left.is_zero() {
+            self.controls.update(np::State { playback, track, position: Duration::from_secs_f64(at.max(0.0)), ..Default::default() });
+        } else {
+            self.ctx.request_repaint_after(left);
+        }
         let started = tidal::now() as i64 - self.player.status.position().round() as i64;
         self.discord.show(current.filter(|_| playing && self.settings.discord).map(|t| (t, started)));
     }

@@ -68,6 +68,13 @@ pub async fn file(dir: PathBuf, uri: String) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Nightglass's own picture as a file, for a track without a cover.
+pub fn own(dir: &Path) -> Option<PathBuf> {
+    let path = dir.join("nightglass.png");
+    write(&path, include_bytes!("../assets/nightglass.png")).ok()?;
+    Some(path)
+}
+
 pub fn tint(uri: &str) -> Option<Color32> {
     SHOWN.lock().unwrap().get(uri).map(|(tint, _)| *tint)
 }
