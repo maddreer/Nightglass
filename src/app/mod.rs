@@ -690,6 +690,10 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        #[cfg(windows)]
+        crate::leave::hide(mini::WINDOW.load(Relaxed));
+        crate::leave::soon(Duration::from_secs(8));
+        crate::through::stop();
         if let Some(gl) = gl {
             crate::glass::close(gl);
         }
@@ -701,6 +705,8 @@ impl eframe::App for App {
         if let Some((release, _)) = self.update.take().filter(|_| self.settings.updates) {
             let _ = release.start(false);
         }
+        // Everything is saved: what else there is to put away has this long.
+        crate::leave::soon(Duration::from_secs(2));
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

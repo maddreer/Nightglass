@@ -15,6 +15,7 @@ mod fonts;
 mod glass;
 mod json;
 mod lastfm;
+mod leave;
 mod player;
 mod queue;
 mod settings;
@@ -66,7 +67,7 @@ fn main() -> Result<()> {
         [] => {
             // One copy at a time: launching again brings the running one's window up.
             let slot = fastframe_instance::Slot::at(&data, "nightglass");
-            let _guard = match slot.claim("show", app::surface_request) {
+            let guard = match slot.claim("show", app::surface_request) {
                 fastframe_instance::Claim::First(guard) => guard,
                 _ => return Ok(()),
             };
@@ -85,6 +86,9 @@ fn main() -> Result<()> {
             }
             let options = eframe::NativeOptions { viewport, ..Default::default() };
             eframe::run_native("nightglass", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, &dir, settings)?)))).map_err(|e| anyhow!("{e}"))?;
+            drop(guard);
+            #[cfg(windows)]
+            leave::now();
         }
         // The app starts itself this way to show TIDAL's sign-in page (see `signin`).
         #[cfg(windows)]

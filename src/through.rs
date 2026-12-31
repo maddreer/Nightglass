@@ -24,14 +24,17 @@ pub struct Wish {
 }
 
 #[cfg(windows)]
-pub use here::{start, wish};
+pub use here::{start, stop, wish};
 
 #[cfg(not(windows))]
 pub fn wish(_: Option<Wish>) {}
+#[cfg(not(windows))]
+pub fn stop() {}
 
 #[cfg(windows)]
 mod here {
-    use std::sync::atomic::Ordering::Relaxed;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::Ordering::{Relaxed, SeqCst};
     use std::sync::{Condvar, Mutex};
     use std::time::{Duration, Instant};
 
@@ -51,6 +54,9 @@ mod here {
 
     static WISH: Mutex<Option<Wish>> = Mutex::new(None);
     static CHANGED: Condvar = Condvar::new();
+    /// The app is about to end, and whether the thread is still at it.
+    static STOP: AtomicBool = AtomicBool::new(false);
+    static BUSY: AtomicBool = AtomicBool::new(false);
     /// How often it looks whether something behind the window is different, and how often a live
     /// picture is taken.
     const LOOK: Duration = Duration::from_millis(400);
@@ -73,10 +79,29 @@ mod here {
         }
     }
 
+    /// Ends the looking, and waits a moment until it has: Windows may never get done with a program
+    /// that ends while it is talking to the graphics card.
+    pub fn stop() {
+        {
+            let _wish = WISH.lock().unwrap();
+            STOP.store(true, SeqCst);
+            CHANGED.notify_one();
+        }
+        let since = Instant::now();
+        while BUSY.load(SeqCst) && since.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Starts the thread that looks behind the window `window`, and wakes `ctx` for each picture.
     pub fn start(window: isize, ctx: egui::Context) {
-        let made = std::thread::Builder::new().name("see through".into()).spawn(move || watch(window as HWND, &ctx));
+        BUSY.store(true, SeqCst);
+        let made = std::thread::Builder::new().name("see through".into()).spawn(move || {
+            watch(window as HWND, &ctx);
+            BUSY.store(false, SeqCst);
+        });
         if made.is_err() {
+            BUSY.store(false, SeqCst);
             NEVER.store(true, Relaxed);
         }
     }
@@ -88,6 +113,9 @@ mod here {
         loop {
             let now = {
                 let wish = WISH.lock().unwrap();
+                if STOP.load(SeqCst) {
+                    return;
+                }
                 match wish.as_ref() {
                     Some(w) => {
                         // A new wish is seen to at once, and what moves has a pace of its own.
