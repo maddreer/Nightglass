@@ -124,7 +124,7 @@ impl App {
             let over = ui.rect_contains_pointer(full);
             let shown = ui.ctx().animate_bool(ui.id().with("over"), over);
             let buttons = 64.0 * shown;
-            match self.queue.current() {
+            match self.shown() {
                 Some(t) => {
                     paint_picture(ui, tidal::image(t.cover.as_deref(), 160), cover, false);
                     let title = fitted(ui, egui::RichText::new(&t.title).font(semibold(14.5)), rest.width() - buttons);
@@ -159,7 +159,8 @@ impl App {
     fn wheel(&mut self, ui: &Ui, over: bool, cover: Rect) {
         let id = ui.id().with("volume shown until");
         let now = ui.input(|i| i.time);
-        let turned = if over { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        // Another app's loudness is its own.
+        let turned = if over && self.following.is_none() { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
         if turned != 0.0 {
             self.settings.volume = (self.settings.volume + turned / 1000.0).clamp(0.0, 1.0);
             self.player.status.set_volume(self.settings.volume);

@@ -36,6 +36,7 @@ impl App {
     /// paused: a track reloaded in another quality, or the queue restored from last time.
     pub(super) fn play_at(&mut self, index: usize, resume: Option<(f64, bool)>) {
         let Some(tidal) = self.tidal.clone() else { return };
+        self.unfollow(true);
         self.restored = None;
         // Picking a track up again is still the same listen.
         if resume.is_none() {
@@ -244,6 +245,10 @@ impl App {
     pub(super) fn media_keys(&mut self) {
         let playing = self.player.status.playing.load(Relaxed);
         for command in self.controls.commands() {
+            // These buttons are for Nightglass's own music: it is back with them.
+            if matches!(command, np::Command::PlayPause | np::Command::Play | np::Command::Next | np::Command::Previous) {
+                self.unfollow(true);
+            }
             match command {
                 np::Command::PlayPause => self.apply(Action::Toggle),
                 np::Command::Play if !playing => self.apply(Action::Toggle),

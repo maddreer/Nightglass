@@ -1,5 +1,3 @@
-use std::sync::atomic::Ordering::Relaxed;
-
 use egui::{Align, Color32, Key, Layout, RichText, Sense, Ui, Vec2, vec2};
 
 use super::panes::Pane;
@@ -85,47 +83,78 @@ impl App {
     }
 
     pub(super) fn sidebar(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let open = self.page.as_ref().map(|p| &p.source);
+        let followed = self.following.as_ref().filter(|_| self.follow_open).map(|f| f.other());
+        let open = self.page.as_ref().map(|p| &p.source).filter(|_| !self.follow_open);
         let pane = Pane::new(Part::Side, egui::Margin { left: 12, right: 12, top: if skin().plain() { 10 } else { 14 }, bottom: 8 }, p().panel);
         egui::Panel::left("nav").exact_size(232.0 + pane.extra()).show_separator_line(skin().plain()).frame(pane.frame).show(ui, |ui| {
             pane.draw(ui, None, None);
-            ui.spacing_mut().item_spacing.y = 2.0;
-            // The small capitals over each group of links.
-            let heading = |ui: &mut Ui, text: &str| {
-                ui.add_space(10.0);
-                ui.label(RichText::new(text).font(semibold(11.0)).color(p().dim));
-            };
-            for (icon, text, source) in [(Icon::Home, "Home", Source::Home), (Icon::Explore, "Explore", Source::explore())] {
-                if nav_item(ui, icon, text, open == Some(&source)).clicked() {
-                    actions.push(Action::Open(source));
-                }
-            }
-            ui.add_space(22.0);
-            ui.horizontal(|ui| heading(ui, "COLLECTION"));
-            ui.add_space(4.0);
-            for (icon, text, source) in [
-                (Icon::Music, "Tracks", Source::Tracks),
-                (Icon::Disc, "Albums", Source::Albums),
-                (Icon::Artists, "Artists", Source::Artists),
-                (Icon::Playlists, "Playlists", Source::playlists()),
-            ] {
-                if nav_item(ui, icon, text, open == Some(&source)).clicked() {
-                    actions.push(Action::Open(source));
-                }
-            }
-            ui.add_space(22.0);
-            egui::Sides::new().show(
-                ui,
-                |ui| heading(ui, "PLAYLISTS"),
-                |ui| {
-                    let plus = egui::Button::image(Icon::Plus.image(p().secondary, 16.0)).frame(false);
-                    egui::containers::menu::MenuButton::from_button(plus).ui(ui, |ui| {
-                        menu_item(ui, actions, "New playlist", dialogs::form(Target::Create(None), ""));
-                        menu_item(ui, actions, "New folder", dialogs::form(Target::CreateFolder, ""));
-                    });
-                },
-            );
+            // All of it scrolls: in a low window the playlists would be out of reach.
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                // The small capitals over each group of links.
+                let heading = |ui: &mut Ui, text: &str| {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(text).font(semibold(11.0)).color(p().dim));
+                };
+                for (icon, text, source) in [(Icon::Home, "Home", Source::Home), (Icon::Explore, "Explore", Source::explore())] {
+                    if nav_item(ui, icon, text, open == Some(&source)).clicked() {
+                        actions.push(Action::Open(source));
+                    }
+                }
+                if crate::follow::possible() {
+                    ui.add_space(14.0);
+                    ui.horizontal(|ui| heading(ui, "FOLLOW ANOTHER APP"));
+                    ui.add_space(4.0);
+                    for other in crate::follow::Other::ALL {
+                        if nav_item(ui, Icon::Play, other.name(), followed == Some(other)).clicked() {
+                            actions.push(Action::Follow(other));
+                        }
+                    }
+                    ui.add_space(14.0);
+                } else {
+                    ui.add_space(22.0);
+                }
+                ui.horizontal(|ui| heading(ui, "COLLECTION"));
+                ui.add_space(4.0);
+                for (icon, text, source) in [
+                    (Icon::Music, "Tracks", Source::Tracks),
+                    (Icon::Disc, "Albums", Source::Albums),
+                    (Icon::Artists, "Artists", Source::Artists),
+                    (Icon::Playlists, "Playlists", Source::playlists()),
+                ] {
+                    if nav_item(ui, icon, text, open == Some(&source)).clicked() {
+                        actions.push(Action::Open(source));
+                    }
+                }
+                ui.add_space(22.0);
+                egui::Sides::new().show(
+                    ui,
+                    |ui| heading(ui, "PLAYLISTS"),
+                    |ui| {
+                        let plus = egui::Button::image(Icon::Plus.image(p().secondary, 16.0)).frame(false);
+                        egui::containers::menu::MenuButton::from_button(plus).ui(ui, |ui| {
+                            menu_item(ui, actions, "New playlist", dialogs::form(Target::Create(None), ""));
+                            menu_item(ui, actions, "New folder", dialogs::form(Target::CreateFolder, ""));
+                            if crate::follow::possible() && ui.button("Add from YouTube Music or Spotify").clicked() {
+                                // A link that was just copied is filled in.
+                                let copied = super::clipboard().filter(|text| crate::links::Link::read(text).is_some());
+                                actions.push(dialogs::form(Target::Link, copied.unwrap_or_default().trim()));
+                                ui.close();
+                            }
+                        });
+                    },
+                );
+                for (at, link) in self.settings.links.iter().enumerate().filter(|_| crate::follow::possible()) {
+                    let response = nav_item(ui, Icon::Play, &link.title, false).on_hover_text(format!("Play it in {}", link.of.name()));
+                    response.context_menu(|ui| {
+                        menu_item(ui, actions, "Rename", dialogs::form(Target::RenameLink(at), link.title.as_str()));
+                        menu_item(ui, actions, "Copy link", Action::CopyLink(link.address()));
+                        menu_item(ui, actions, "Remove from the sidebar", Action::RemoveLink(at));
+                    });
+                    if response.clicked() {
+                        actions.push(Action::PlayLink(at));
+                    }
+                }
                 for card in &self.library.folders {
                     let (icon, text, selected) = match card {
                         Card::Folder { id, name, .. } => (Icon::Folder, name, matches!(open, Some(Source::Folder(o, _)) if o == id)),
@@ -204,13 +233,17 @@ impl App {
 
     /// The track playing, and the colour of the tier it plays in, to mark it in track lists.
     fn playing(&self) -> Option<(u64, Color32)> {
+        if self.following.is_some() {
+            return None;
+        }
         let tier = self.player.status.format.lock().unwrap().0;
         self.queue.current().map(|t| (t.id, playing_color(tier)))
     }
 
     /// The playing track's cover, title, artist and where it is playing from, each a link.
     fn playing_now(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let Some(t) = self.queue.current() else { return };
+        let Some(t) = self.shown() else { return };
+        let (other, from) = (self.following.as_ref().map(|f| f.other()), self.queue.from.as_ref().filter(|_| self.following.is_none()));
         let cover = picture(ui, tidal::image(t.cover.as_deref(), 160), 56.0, false).interact(Sense::click());
         if cover.hovered() {
             ui.painter().rect_filled(cover.rect, 6.0, Color32::from_black_alpha(90));
@@ -220,11 +253,20 @@ impl App {
         ui.vertical(|ui| {
             ui.set_max_width(ui.available_width() - 40.0);
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add_space(if self.queue.from.is_some() { 14.0 } else { 23.0 });
+            ui.add_space(if from.is_some() || other.is_some() { 14.0 } else { 23.0 });
             album |= link_text(ui, RichText::new(&t.title).font(semibold(14.0)).color(p().text)).clicked();
             link_to(ui, RichText::new(&t.artist).size(13.0), t.artist_id.map(Source::Artist), actions);
+            if let Some(other) = other {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.add(Icon::Play.image(p().accent, 11.0));
+                    if link_text(ui, RichText::new(format!("In {}", other.name())).size(12.0).color(p().accent)).clicked() {
+                        actions.push(Action::Follow(other));
+                    }
+                });
+            }
             // Where it is playing from, as in Tidal: a way back to that playlist or album.
-            if let Some((source, name)) = &self.queue.from {
+            if let Some((source, name)) = from {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let icon = match source {
@@ -237,7 +279,9 @@ impl App {
                 });
             }
         });
-        heart(ui, t.id, &self.library, true, actions);
+        if t.id != 0 {
+            heart(ui, t.id, &self.library, true, actions);
+        }
         if album && let Some(id) = t.album_id {
             actions.push(Action::Open(Source::Album(id)));
         }
@@ -245,7 +289,13 @@ impl App {
 
     /// Shuffle, previous, play, next and repeat, over the seek bar.
     pub(super) fn transport(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        let status = self.player.status.clone();
+        // Another app says itself what it can do.
+        let other = self.following.as_ref().map(|f| f.now.clone());
+        let (shuffled, repeat) = match &other {
+            Some(now) => (now.as_ref().is_some_and(|n| n.shuffle == Some(true)), now.as_ref().and_then(|n| n.repeat).unwrap_or_default()),
+            None => (self.queue.shuffled(), self.queue.repeat),
+        };
+        let can_seek = other.as_ref().map_or_else(|| self.queue.current().is_some(), |now| now.as_ref().is_some_and(|n| n.can_seek));
         ui.add_space(12.0);
         // A row as tall as the play button from the start, so every button centres on the same line.
         let row = Layout::left_to_right(Align::Center);
@@ -253,14 +303,14 @@ impl App {
             ui.spacing_mut().item_spacing.x = 14.0;
             ui.add_space((ui.available_width() - 200.0) / 2.0);
             let on = |on: bool| if on { p().accent } else { p().secondary };
-            let toggle = if status.playing.load(Relaxed) { Icon::Pause } else { Icon::Play };
-            let repeat = if self.queue.repeat == Repeat::One { Icon::RepeatOne } else { Icon::Repeat };
+            let toggle = if self.is_playing() { Icon::Pause } else { Icon::Play };
+            let repeating = if repeat == Repeat::One { Icon::RepeatOne } else { Icon::Repeat };
             let buttons = [
-                (Icon::Shuffle, 16.0, on(self.queue.shuffled()), Action::Shuffle),
+                (Icon::Shuffle, 16.0, on(shuffled), Action::Shuffle),
                 (Icon::Prev, 18.0, p().secondary, Action::Prev),
                 (toggle, 18.0, p().text, Action::Toggle),
                 (Icon::Next, 18.0, p().secondary, Action::Next),
-                (repeat, 16.0, on(self.queue.repeat != Repeat::Off), Action::Repeat),
+                (repeating, 16.0, on(repeat != Repeat::Off), Action::Repeat),
             ];
             for (icon, size, color, action) in buttons {
                 let response = if matches!(action, Action::Toggle) {
@@ -275,12 +325,13 @@ impl App {
                 }
             }
         });
-        let total = self.queue.current().map_or(0.0, |t| f64::from(t.duration));
-        let mut position = self.dragging.or(self.restored).unwrap_or_else(|| status.position()).min(total);
+        let total = self.shown().map_or(0.0, |t| f64::from(t.duration));
+        let restored = self.restored.filter(|_| other.is_none());
+        let mut position = self.dragging.or(restored).unwrap_or_else(|| self.position()).min(total);
         ui.horizontal(|ui| {
             let time = |text: String| RichText::new(text).size(11.0).color(p().secondary);
             ui.label(time(clock(position)));
-            let seek = bar(ui, &mut position, total, ui.available_width() - 40.0, self.queue.current().is_some());
+            let seek = bar(ui, &mut position, total, ui.available_width() - 40.0, can_seek);
             if seek.dragged() {
                 self.dragging = Some(position);
             }
@@ -292,8 +343,23 @@ impl App {
         });
     }
 
+    /// What shows the music in other ways: the mini player and the lyrics.
+    fn view_buttons(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        if icon_button(ui, Icon::Mini, 18.0, p().secondary).on_hover_text("Mini player (Ctrl+M)").clicked() {
+            actions.push(Action::Mini);
+        }
+        if icon_button(ui, Icon::Lyrics, 18.0, if self.lyrics_open { p().accent } else { p().secondary }).on_hover_text("Lyrics").clicked() {
+            actions.push(Action::Lyrics);
+        }
+    }
+
     /// Volume, the queue and lyrics buttons, and the quality playing and chosen.
     fn output(&mut self, ui: &mut Ui, mood: Option<Color32>, actions: &mut Vec<Action>) {
+        if self.following.is_some() {
+            // Its loudness, sound and quality are the other app's.
+            self.view_buttons(ui, actions);
+            return;
+        }
         let status = self.player.status.clone();
         let mut volume = f64::from(self.settings.volume);
         let slider = bar(ui, &mut volume, 1.0, 96.0, true);
@@ -397,7 +463,7 @@ impl App {
                     actions.push(Action::Theater);
                 }
             });
-            let Some(t) = self.queue.current() else {
+            let Some(t) = self.shown() else {
                 ui.centered_and_justified(|ui| ui.label(RichText::new("Nothing is playing.").font(semibold(20.0)).color(soft)));
                 return;
             };
@@ -416,10 +482,11 @@ impl App {
                     ui.add(egui::Label::new(RichText::new(&t.artist).size(15.0).color(soft)).truncate());
                 });
                 ui.add_space(64.0);
+                let position = self.position();
                 let lyrics = self.lyrics.as_ref().filter(|(id, _)| *id == t.id).and_then(|(_, l)| l.as_ref());
                 ui.vertical(|ui| {
                     ui.add_space(top);
-                    lyric_column(ui, lyrics, self.player.status.position(), &mut self.lyric_line, side, actions);
+                    lyric_column(ui, lyrics, position, &mut self.lyric_line, side, actions);
                 });
             });
         });
@@ -427,15 +494,18 @@ impl App {
 
     /// Listens to what is playing, once a frame, while a visualizer is showing.
     pub(super) fn measure(&mut self, ctx: &egui::Context) {
-        let shown = self.theater || self.settings.bar_visualizer || (self.lyrics_open && self.settings.visualizer != crate::visual::Style::Off);
+        let page = self.follow_open && !self.settings_open && !self.mini;
+        let shown = self.theater || page || self.settings.bar_visualizer || (self.lyrics_open && self.settings.visualizer != crate::visual::Style::Off);
         if !shown || self.out_of_sight() {
             return;
         }
-        let playing = self.player.status.playing.load(Relaxed);
+        let playing = self.is_playing();
         let (width, dt) = ctx.input(|i| (i.content_rect().width(), i.stable_dt.min(0.1)));
         // Windows keeps a tenth of a second queued in the output, so what is heard lags what is sent.
         let delay = if cfg!(windows) { 0.09 } else { 0.04 };
-        if self.analyzer.step(&self.player.status.tap, playing, crate::visual::bands(width), dt, delay) {
+        // What another app plays is heard as it goes out.
+        let (tap, delay) = self.following.as_ref().map_or((&self.player.status.tap, delay), |f| (f.tap(), 0.015));
+        if self.analyzer.step(tap, playing, crate::visual::bands(width), dt, delay) {
             // As smooth as the monitor when it is all there is to see.
             let wait = if self.theater { 0 } else { 16 };
             ctx.request_repaint_after(std::time::Duration::from_millis(wait));
@@ -443,9 +513,9 @@ impl App {
     }
 
     pub(super) fn paint_visual(&self, ui: &Ui, rect: egui::Rect, style: crate::visual::Style, opacity: f32) {
-        let cover = self.queue.current().and_then(|t| t.cover.as_deref());
+        let cover = self.shown().and_then(|t| t.cover);
         // Whichever size of the cover has been shown: the player bar's or the lyrics view's.
-        let artwork = [160, 640].into_iter().find_map(|size| crate::art::tint(&tidal::image(cover, size)?));
+        let artwork = [160, 640].into_iter().find_map(|size| crate::art::tint(&tidal::image(cover.as_deref(), size)?));
         let paint = crate::visual::Paint { colors: self.settings.visualizer_colors, accent: p().accent, accent2: p().accent2, artwork, opacity };
         crate::visual::paint(&ui.painter_at(rect), rect, style, &self.analyzer, paint);
     }
@@ -453,8 +523,12 @@ impl App {
     /// The tide along the bottom of the lyrics view. It moves while the music plays and settles
     /// once it stops.
     fn paint_tide(&mut self, ui: &mut Ui) {
-        let playing = self.player.status.playing.load(Relaxed);
-        let level = if playing { self.player.status.level() } else { 0.0 };
+        let playing = self.is_playing();
+        let level = match (playing, &self.following) {
+            (false, _) => 0.0,
+            (true, Some(_)) => (self.analyzer.needles[0] + self.analyzer.needles[1]) / 2.0,
+            (true, None) => self.player.status.level(),
+        };
         let settling = self.tide.step(level, ui.input(|i| i.stable_dt).min(0.1));
         let full = ui.clip_rect();
         let depth = (full.height() * 0.2).clamp(80.0, 180.0);
@@ -472,12 +546,12 @@ impl App {
             // drawn first, behind everything, once the scroll position is known.
             let glow = ui.painter().add(egui::Shape::Noop);
             let cover = self.page.as_ref().filter(|_| !self.settings_open).and_then(|p| p.head.as_ref()?.art.as_ref()?.0.as_deref());
-            let tint = cover.and_then(crate::art::tint);
+            let tint = cover.filter(|_| !self.follow_open).and_then(crate::art::tint);
             // Glass has the glow in it, where it follows the round corners.
             let full = pane.draw(ui, None, tint.map(|color| crate::glass::Glow { color, scrolled }));
             let tint = tint.filter(|_| skin().plain());
             ui.horizontal(|ui| {
-                let back = self.settings_open || self.history.can_step(true);
+                let back = self.settings_open || self.follow_open || self.history.can_step(true);
                 for (icon, enabled, back) in [(Icon::Back, back, true), (Icon::Forward, self.history.can_step(false), false)] {
                     if ui.add_enabled_ui(enabled, |ui| icon_button(ui, icon, 20.0, p().secondary)).inner.clicked() {
                         actions.push(Action::Step(back));
@@ -516,6 +590,9 @@ impl App {
                     padded(ui, |ui| crate::settings::page(ui, &mut self.settings, &self.themes, self.kitsune.found(), lastfm_user, &self.data, actions))
                 });
                 return;
+            }
+            if self.follow_open {
+                return self.follow_page(ui, actions);
             }
             let mut area = egui::ScrollArea::vertical().id_salt("page").auto_shrink(false);
             if let Some(y) = self.scroll_to.take() {

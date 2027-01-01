@@ -60,6 +60,8 @@ pub struct Settings {
     /// Where the mini player was, and its size.
     pub mini: Option<[f32; 4]>,
     pub maximized: bool,
+    /// Playlists of other services, in the sidebar.
+    pub links: Vec<crate::links::Link>,
     /// Each kind of list page's sort, and whether it is reversed.
     pub sorts: HashMap<String, (Sort, bool)>,
 }
@@ -92,6 +94,7 @@ impl Default for Settings {
             window: None,
             mini: None,
             maximized: false,
+            links: Vec::new(),
             sorts: HashMap::new(),
         }
     }

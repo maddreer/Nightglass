@@ -98,12 +98,24 @@ impl App {
 
     /// Makes or renames the playlist or folder the dialog describes.
     pub(super) fn save_form(&mut self, form: PlaylistForm) {
+        match form.target {
+            Target::Link => return self.add_link(&form.title),
+            Target::RenameLink(at) => {
+                if let Some(link) = self.settings.links.get_mut(at) {
+                    link.title = form.title.trim().into();
+                    self.settings.save(&self.data);
+                }
+                return;
+            }
+            _ => {}
+        }
         let Some(tidal) = self.tidal.clone() else { return };
         let PlaylistForm { target, title, description, public } = form;
         let title = title.trim().to_string();
         let notice = match target {
             Target::Create(_) | Target::CreateFolder => format!("Created {title}"),
             Target::Rename(_) | Target::RenameFolder(_) => format!("Renamed to {title}"),
+            Target::Link | Target::RenameLink(_) => return,
         };
         let renamed = if let Target::Rename(id) = &target { Some(Source::Playlist(id.clone())) } else { None };
         let task = async move {
@@ -118,6 +130,7 @@ impl App {
                 Target::Rename(id) => tidal.rename_playlist(&id, &title).await,
                 Target::CreateFolder => tidal.create_folder(&title).await,
                 Target::RenameFolder(id) => tidal.rename_folder(&id, &title).await,
+                Target::Link | Target::RenameLink(_) => Ok(()),
             }
         };
         self.changed(task, Some(notice), move |open| renamed.as_ref() == Some(open) || in_folder(open));

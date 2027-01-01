@@ -94,8 +94,9 @@ impl App {
                 self.apply_theme();
             }
         }
-        let cover = self.queue.current().and_then(|t| t.cover.as_deref());
-        let color = [640, 160].into_iter().find_map(|size| crate::art::tint(&crate::tidal::image(cover, size)?));
+        let cover = self.shown().and_then(|t| t.cover);
+        let color = [640, 160].into_iter().find_map(|size| crate::art::tint(&crate::tidal::image(cover.as_deref(), size)?));
+        let other = self.following.as_ref().and_then(|_| crate::art::there(&self.cache.join("art"), &crate::tidal::image(cover.as_deref(), 640)?));
         if self.settings.colors_from == Source::Cover && color.is_some() && color != self.cover_color {
             self.cover_color = color;
             self.apply_theme();
@@ -124,7 +125,10 @@ impl App {
             Behind::Through => From::Through,
             Behind::Scene => From::Scene,
             // Until the next cover is there, the last one stays.
-            Behind::Cover => self.cover_file.1.clone().map(From::Picture).or_else(|| before.map(|o| o.from.clone())).unwrap_or(From::Scene),
+            Behind::Cover => if self.following.is_some() { other } else { self.cover_file.1.clone() }
+                .map(From::Picture)
+                .or_else(|| before.map(|o| o.from.clone()))
+                .unwrap_or(From::Scene),
             Behind::Desktop => self.desktop(due, follow),
         };
         let order = Order { from, look: s.look, accent: p().accent, blur: s.glass.blur, scale: self.ctx.pixels_per_point() };

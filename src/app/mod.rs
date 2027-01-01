@@ -1,4 +1,5 @@
 pub mod equalizer;
+mod follow;
 mod library;
 mod mini;
 mod page;
@@ -103,6 +104,14 @@ pub enum Action {
     Theater,
     /// The mini player, or back.
     Mini,
+    /// Follow what another app plays (see `follow`), or no more.
+    Follow(crate::follow::Other),
+    Unfollow,
+    /// Play this track here, in place of the same one in the app that is followed.
+    PlayHere(Box<Track>),
+    /// Play the playlist of another service at this place in the sidebar, or take it out.
+    PlayLink(usize),
+    RemoveLink(usize),
     CheckUpdates,
     /// Install the new version that was found.
     Update,
@@ -185,6 +194,9 @@ pub struct App {
     after_that: Option<(f64, Action)>,
     /// A newer version, and whether it is being downloaded.
     update: Option<(crate::updates::Release, bool)>,
+    /// The app that is followed, and whether its page shows.
+    following: Option<follow::Following>,
+    follow_open: bool,
     /// The settings show in place of the page.
     settings_open: bool,
     /// Lyrics for a track id: None while they load, or why they couldn't be had.
@@ -308,6 +320,8 @@ impl App {
             settling: 0.0,
             after_that: None,
             update: None,
+            following: None,
+            follow_open: false,
             settings_open: false,
             lyrics: None,
             lyric_line: None,
@@ -476,7 +490,7 @@ impl App {
         }
         self.history.open(&mut self.page, page, same || replace);
         // A page opened from the settings takes their place.
-        (self.loading, self.settings_open) = (false, false);
+        (self.loading, self.settings_open, self.follow_open) = (false, false, false);
     }
 
     /// Steps through history like a browser.
@@ -546,6 +560,7 @@ impl App {
 
     fn apply(&mut self, action: Action) {
         let Some(tidal) = self.tidal.clone() else { return };
+        let Some(action) = self.pass_on(action) else { return };
         match action {
             Action::Open(source) => self.open(tidal, source, false),
             Action::Replace(source) => self.open(tidal, source, true),
@@ -625,8 +640,9 @@ impl App {
             }
             // Back from the settings closes them.
             Action::Step(_) if self.settings_open => self.settings_open = false,
+            Action::Step(true) if self.follow_open => self.follow_open = false,
             Action::Step(back) => {
-                self.lyrics_open = false;
+                (self.lyrics_open, self.follow_open) = (false, false);
                 self.step(back);
             }
             Action::Settings => {
@@ -671,6 +687,16 @@ impl App {
                 self.after_that = Some((self.ctx.input(|i| i.time) + 0.4, Action::Mini));
             }
             Action::Mini => self.set_mini(!self.mini),
+            Action::Follow(other) => self.follow(other),
+            Action::Unfollow => self.unfollow(false),
+            Action::PlayHere(track) => self.start(vec![*track], 0, false, None),
+            Action::PlayLink(at) => self.play_link(at),
+            Action::RemoveLink(at) => {
+                if at < self.settings.links.len() {
+                    self.settings.links.remove(at);
+                    self.settings.save(&self.data);
+                }
+            }
             Action::CheckUpdates => {
                 crate::updates::note("Looking for a new version...");
                 self.check_updates();
@@ -744,9 +770,10 @@ impl eframe::App for App {
                 ctx.request_repaint_after(Duration::from_secs_f64(left));
             }
         }
+        self.tend_follow();
         self.fetch_lyrics();
         // While the lyrics are open the window takes on the artwork's colour, as in Tidal.
-        let cover = self.queue.current().filter(|_| self.lyrics_open || self.theater).and_then(|t| tidal::image(t.cover.as_deref(), 640));
+        let cover = self.shown().filter(|_| self.lyrics_open || self.theater).and_then(|t| tidal::image(t.cover.as_deref(), 640));
         let mood = cover.and_then(|url| crate::art::tint(&url));
         // The bar takes the tint too, where its text stays light on it.
         self.measure(&ctx);
@@ -909,8 +936,9 @@ impl App {
 
     /// The playing track's lyrics, fetched once the lyrics view is open.
     fn fetch_lyrics(&mut self) {
+        self.no_lyrics();
         if self.lyrics_open
-            && let (Some(id), Some(tidal)) = (self.queue.current().map(|t| t.id), self.tidal.clone())
+            && let (Some(id), Some(tidal)) = (self.shown().map(|t| t.id).filter(|id| *id != 0), self.tidal.clone())
             && self.lyrics.as_ref().is_none_or(|(loaded, _)| *loaded != id)
         {
             self.lyrics = Some((id, None));
@@ -937,8 +965,8 @@ impl App {
     /// The clock moves once a second; open lyrics also wake for their next line. Nothing to redraw
     /// while the window can't be seen.
     fn wake_while_playing(&self) {
-        if self.player.status.playing.load(Relaxed) && !self.out_of_sight() {
-            let position = self.player.status.position();
+        if self.is_playing() && !self.out_of_sight() {
+            let position = self.position();
             let lyrics = self.lyrics.as_ref().and_then(|(_, l)| l.as_ref()?.as_ref().ok()).filter(|_| self.lyrics_open);
             let next_line = lyrics.and_then(|l| l.synced.iter().find(|(at, _)| *at > position)).map(|(at, _)| at - position);
             self.ctx.request_repaint_after(Duration::from_secs_f64(next_line.unwrap_or(1.0).clamp(0.02, 1.0)));

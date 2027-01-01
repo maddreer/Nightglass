@@ -2945,7 +2945,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nightglass"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2977,6 +2977,7 @@ dependencies = [
  "symphonia",
  "tokio",
  "windows 0.62.2",
+ "windows-core",
  "windows-sys 0.61.2",
  "winit",
  "winresource",

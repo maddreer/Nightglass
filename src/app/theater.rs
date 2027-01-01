@@ -1,7 +1,5 @@
 //! The visualizer on the whole screen: the music, and in a corner what is playing.
 
-use std::sync::atomic::Ordering::Relaxed;
-
 use egui::{Align2, Color32, CursorIcon, Mesh, Rect, Ui, ViewportCommand as Command, pos2, vec2};
 
 use super::{Action, App};
@@ -21,7 +19,7 @@ impl App {
     }
 
     /// The style on the whole screen, which always has one.
-    fn theater_style(&self) -> Style {
+    pub(super) fn theater_style(&self) -> Style {
         if self.settings.visualizer == Style::Off { Style::Stage } else { self.settings.visualizer }
     }
 
@@ -52,7 +50,7 @@ impl App {
             let stage = if style == Style::Needles { stage.shrink2(vec2(stage.width() * 0.12, stage.height() * 0.12)) } else { stage };
             self.paint_visual(ui, stage, style, 0.95);
 
-            if let Some(t) = self.queue.current() {
+            if let Some(t) = self.shown() {
                 let side = 104.0 * unit;
                 let cover = Rect::from_min_size(full.min + vec2(44.0, 40.0) * unit, egui::Vec2::splat(side));
                 paint_picture(ui, tidal::image(t.cover.as_deref(), 640), cover, false);
@@ -72,7 +70,7 @@ impl App {
             }
             let shown = ui.ctx().animate_bool(ui.id().with("keys"), now - self.pointer_moved < REST);
             if shown > 0.0 {
-                let play = if self.player.status.playing.load(Relaxed) { "pause" } else { "play" };
+                let play = if self.is_playing() { "pause" } else { "play" };
                 let text = format!("V  {}      C  {}      Space  {play}      Esc  close", style.label(), self.settings.visualizer_colors.label());
                 let galley = ui.painter().layout_no_wrap(text, medium(14.0 * unit), Color32::WHITE);
                 let rect = Align2::CENTER_BOTTOM.anchor_size(full.center_bottom() - vec2(0.0, 26.0 * unit), galley.size() + vec2(36.0, 18.0) * unit);

@@ -11,11 +11,13 @@ mod engine;
 mod equalizer;
 #[cfg(windows)]
 mod eye;
+mod follow;
 mod fonts;
 mod glass;
 mod json;
 mod lastfm;
 mod leave;
+mod links;
 mod player;
 mod queue;
 mod settings;

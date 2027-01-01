@@ -6,12 +6,22 @@ use serde::{Deserialize, Serialize};
 use crate::app::Source;
 use crate::tidal::Track;
 
-#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Repeat {
     #[default]
     Off,
     All,
     One,
+}
+
+impl Repeat {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
 }
 
 /// What plays, in order, and where playback is in it.
@@ -129,11 +139,7 @@ impl Queue {
     }
 
     pub fn cycle_repeat(&mut self) {
-        self.repeat = match self.repeat {
-            Repeat::Off => Repeat::All,
-            Repeat::All => Repeat::One,
-            Repeat::One => Repeat::Off,
-        };
+        self.repeat = self.repeat.next();
     }
 }
 

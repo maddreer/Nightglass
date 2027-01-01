@@ -68,6 +68,24 @@ pub async fn file(dir: PathBuf, uri: String) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Puts a picture that didn't come from Tidal among the artwork, in every size it is asked for under
+/// this id (see `tidal::image`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn put(dir: &Path, id: &str, bytes: &[u8]) -> std::io::Result<()> {
+    for size in [160, 640] {
+        let path = crate::tidal::image(Some(id), size).and_then(|uri| kept(dir, &uri)).ok_or(std::io::ErrorKind::InvalidInput)?;
+        if !path.exists() {
+            write(&path, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// The file of this artwork, if it is there.
+pub fn there(dir: &Path, uri: &str) -> Option<PathBuf> {
+    kept(dir, uri).filter(|path| path.exists())
+}
+
 /// Nightglass's own picture as a file, for a track without a cover.
 pub fn own(dir: &Path) -> Option<PathBuf> {
     let path = dir.join("nightglass.png");

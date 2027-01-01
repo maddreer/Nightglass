@@ -35,6 +35,9 @@ pub enum Target {
     Rename(String),
     CreateFolder,
     RenameFolder(String),
+    /// A playlist of another service by its link, or a new name for the one at this place.
+    Link,
+    RenameLink(usize),
 }
 
 pub struct PlaylistForm {
@@ -137,6 +140,8 @@ pub fn show(ctx: &Context, dialog: &mut Dialog) -> Option<bool> {
                 Target::Rename(_) => "Rename playlist",
                 Target::CreateFolder => "Create folder",
                 Target::RenameFolder(_) => "Rename folder",
+                Target::Link => "Add from YouTube Music or Spotify",
+                Target::RenameLink(_) => "Rename playlist",
             };
             modal(ctx, 460.0, self::heading(heading), |ui| (playlist_form(ui, form), false))
         }
@@ -147,7 +152,8 @@ pub fn show(ctx: &Context, dialog: &mut Dialog) -> Option<bool> {
 /// The Create playlist dialog's fields, as Tidal has them (just the title for the others). Whether
 /// it was saved.
 fn playlist_form(ui: &mut Ui, form: &mut PlaylistForm) -> bool {
-    let title = ui.add(egui::TextEdit::singleline(&mut form.title).hint_text("Title").font(medium(16.0)).margin(vec2(14.0, 12.0)).desired_width(f32::INFINITY));
+    let hint = if matches!(form.target, Target::Link) { "Paste the playlist's link" } else { "Title" };
+    let title = ui.add(egui::TextEdit::singleline(&mut form.title).hint_text(hint).font(medium(16.0)).margin(vec2(14.0, 12.0)).desired_width(f32::INFINITY));
     if ui.ctx().memory(|m| m.focused().is_none()) {
         title.request_focus();
     }
@@ -161,6 +167,11 @@ fn playlist_form(ui: &mut Ui, form: &mut PlaylistForm) -> bool {
         egui::Frame::new().fill(p().surface_hover).corner_radius(10).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
             setting(ui, "Make it public", "Your playlist will be visible on your profile and to anyone.", |ui| switch(ui, &mut form.public));
         });
+    }
+    if let Target::Link = form.target {
+        ui.add_space(8.0);
+        let text = "In YouTube Music, open the playlist and choose Share, then Copy link. Its name can only be read if it is public or unlisted.";
+        ui.label(RichText::new(text).size(13.0).color(p().secondary));
     }
     ui.add_space(16.0);
     let ready = !form.title.trim().is_empty();

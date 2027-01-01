@@ -35,6 +35,12 @@ impl Default for Tap {
 }
 
 impl Tap {
+    /// The loudest sample there is in it.
+    #[cfg(all(test, windows))]
+    pub fn loudest(&self) -> f32 {
+        self.left.iter().map(|s| f32::from_bits(s.load(Relaxed)).abs()).fold(0.0, f32::max)
+    }
+
     pub fn set_rate(&self, rate: u32) {
         self.rate.store(rate.max(1), Relaxed);
     }

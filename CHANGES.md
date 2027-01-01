@@ -47,3 +47,9 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 
 ## 0.6.4
 - Closing Nightglass really closes it: the window goes at once, and nothing that is slow to end can keep it on the screen.
+
+## 0.7.0
+- Follow YouTube Music and Spotify: what plays there shows in Nightglass, with its buttons, and the visualizers, the mini player and the glass go along. Nightglass takes nothing from these services; Windows passes on what plays and the buttons. (Windows only)
+- If TIDAL has the same song, its synced lyrics show and the heart works, and one click plays it on TIDAL instead.
+- Playlists of YouTube Music and Spotify stand in the sidebar beside TIDAL's: the plus there adds one by its link.
+- The whole sidebar scrolls in a low window.
