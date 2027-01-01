@@ -53,3 +53,8 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 - If TIDAL has the same song, its synced lyrics show and the heart works, and one click plays it on TIDAL instead.
 - Playlists of YouTube Music and Spotify stand in the sidebar beside TIDAL's: the plus there adds one by its link.
 - The whole sidebar scrolls in a low window.
+
+## 0.8.0
+- YouTube Music and Spotify open inside Nightglass, each on its own page with its own sign-in. The player bar, media keys, visualizers, lyrics and mini player go with them. Following them in the browser or their app is still there, in the settings.
+- An ad blocker for YouTube Music's page, off unless you turn it on.
+- Spotify's playlists have a heading of their own in the sidebar.

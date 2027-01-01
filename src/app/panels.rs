@@ -103,7 +103,7 @@ impl App {
                 }
                 if crate::follow::possible() {
                     ui.add_space(14.0);
-                    ui.horizontal(|ui| heading(ui, "FOLLOW ANOTHER APP"));
+                    ui.horizontal(|ui| heading(ui, "OTHER MUSIC"));
                     ui.add_space(4.0);
                     for other in crate::follow::Other::ALL {
                         if nav_item(ui, Icon::Play, other.name(), followed == Some(other)).clicked() {
@@ -144,17 +144,21 @@ impl App {
                         });
                     },
                 );
-                for (at, link) in self.settings.links.iter().enumerate().filter(|_| crate::follow::possible()) {
-                    let response = nav_item(ui, Icon::Play, &link.title, false).on_hover_text(format!("Play it in {}", link.of.name()));
-                    response.context_menu(|ui| {
-                        menu_item(ui, actions, "Rename", dialogs::form(Target::RenameLink(at), link.title.as_str()));
-                        menu_item(ui, actions, "Copy link", Action::CopyLink(link.address()));
-                        menu_item(ui, actions, "Remove from the sidebar", Action::RemoveLink(at));
-                    });
-                    if response.clicked() {
-                        actions.push(Action::PlayLink(at));
+                // YouTube Music's stand with TIDAL's; Spotify's are kept apart, below.
+                let linked = |ui: &mut Ui, actions: &mut Vec<Action>, of: crate::follow::Other| {
+                    for (at, link) in self.settings.links.iter().enumerate().filter(|(_, l)| l.of == of && crate::follow::possible()) {
+                        let response = nav_item(ui, Icon::Play, &link.title, false).on_hover_text(format!("Play it in {}", link.of.name()));
+                        response.context_menu(|ui| {
+                            menu_item(ui, actions, "Rename", dialogs::form(Target::RenameLink(at), link.title.as_str()));
+                            menu_item(ui, actions, "Copy link", Action::CopyLink(link.address()));
+                            menu_item(ui, actions, "Remove from the sidebar", Action::RemoveLink(at));
+                        });
+                        if response.clicked() {
+                            actions.push(Action::PlayLink(at));
+                        }
                     }
-                }
+                };
+                linked(ui, actions, crate::follow::Other::YouTube);
                 for card in &self.library.folders {
                     let (icon, text, selected) = match card {
                         Card::Folder { id, name, .. } => (Icon::Folder, name, matches!(open, Some(Source::Folder(o, _)) if o == id)),
@@ -195,6 +199,11 @@ impl App {
                     if response.clicked() {
                         actions.push(Action::Open(Source::open(card)));
                     }
+                }
+                if self.settings.links.iter().any(|l| l.of == crate::follow::Other::Spotify) && crate::follow::possible() {
+                    ui.add_space(22.0);
+                    ui.horizontal(|ui| heading(ui, "SPOTIFY"));
+                    linked(ui, actions, crate::follow::Other::Spotify);
                 }
             });
         });
@@ -355,8 +364,20 @@ impl App {
 
     /// Volume, the queue and lyrics buttons, and the quality playing and chosen.
     fn output(&mut self, ui: &mut Ui, mood: Option<Color32>, actions: &mut Vec<Action>) {
+        if let Some(now) = self.following.as_ref().and_then(|f| f.now.clone())
+            && let Some(loud) = now.volume
+        {
+            let time = ui.input(|i| i.time);
+            let mut volume = self.made_loud.filter(|(_, at)| time - at < 1.0).map_or(loud, |(to, _)| to);
+            if bar(ui, &mut volume, 1.0, 96.0, true).changed() {
+                self.made_loud = Some((volume, time));
+                self.pass_volume(volume);
+            }
+            ui.add(Icon::Volume.image(p().secondary, 18.0));
+            ui.add_space(6.0);
+        }
         if self.following.is_some() {
-            // Its loudness, sound and quality are the other app's.
+            // Its sound and quality are the other app's.
             self.view_buttons(ui, actions);
             return;
         }
@@ -494,7 +515,8 @@ impl App {
 
     /// Listens to what is playing, once a frame, while a visualizer is showing.
     pub(super) fn measure(&mut self, ctx: &egui::Context) {
-        let page = self.follow_open && !self.settings_open && !self.mini;
+        let site = self.site && self.following.as_ref().is_some_and(|f| f.is_inside());
+        let page = self.follow_open && !site && !self.settings_open && !self.mini;
         let shown = self.theater || page || self.settings.bar_visualizer || (self.lyrics_open && self.settings.visualizer != crate::visual::Style::Off);
         if !shown || self.out_of_sight() {
             return;
@@ -569,6 +591,13 @@ impl App {
                     let (icon, hint) = if self.settings_open { (Icon::Close, "Close settings") } else { (Icon::Settings, "Settings") };
                     if icon_button(ui, icon, 20.0, p().secondary).on_hover_text(hint).clicked() {
                         actions.push(Action::Settings);
+                    }
+                    if self.follow_open && !self.settings_open && self.following.as_ref().is_some_and(|f| f.is_inside()) {
+                        ui.add_space(8.0);
+                        let text = RichText::new(if self.site { "Show what's playing" } else { "Show the website" }).font(semibold(13.0)).color(p().text);
+                        if clickable(ui.add(egui::Button::new(text).fill(p().surface_hover).corner_radius(16).min_size(vec2(0.0, 30.0)))).clicked() {
+                            actions.push(Action::Site(!self.site));
+                        }
                     }
                     ui.add_space(8.0);
                     if self.loading {

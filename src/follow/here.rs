@@ -1,8 +1,7 @@
 //! How Windows tells what other programs play, passes on their buttons, and lets them be heard.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -22,7 +21,7 @@ use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{Error, Interface, Ref, Result};
 
-use super::{Now, Order, Other, Shared};
+use super::{Hearing, Now, Order, Other, Shared};
 use crate::queue::Repeat;
 use crate::spectrum::Tap;
 
@@ -35,27 +34,20 @@ const EXPECT: Duration = Duration::from_secs(20);
 /// A cover bigger than this isn't one.
 const BIG: u64 = 16 << 20;
 
-/// What the thread that listens has to know.
-#[derive(Default)]
-struct Heard {
-    over: AtomicBool,
-    playing: AtomicBool,
-    /// The program to listen to, or 0 when it isn't known: then to all but this one.
-    program: AtomicU32,
+/// Starts the thread that listens, until that is over.
+pub fn hear_it(heard: Arc<Hearing>, tap: Arc<Tap>, shared: Arc<Mutex<Shared>>) {
+    let _ = std::thread::Builder::new().name("hear another app".into()).spawn(move || listen(&heard, &tap, &shared));
 }
 
 pub fn start(other: Other, art: PathBuf, shared: Arc<Mutex<Shared>>, tap: Arc<Tap>, orders: Receiver<Order>, ctx: egui::Context) {
-    let heard = Arc::new(Heard::default());
-    let listening = {
-        let (heard, shared) = (heard.clone(), shared.clone());
-        std::thread::Builder::new().name("hear another app".into()).spawn(move || listen(&heard, &tap, &shared))
-    };
+    let heard = Arc::new(Hearing::default());
+    hear_it(heard.clone(), tap, shared.clone());
     let watching = std::thread::Builder::new().name("follow another app".into()).spawn(move || {
         watch(other, &art, &shared, &heard, &orders, &ctx);
         heard.over.store(true, Relaxed);
     });
-    // Without threads there is nothing to be done about it either.
-    drop((listening, watching));
+    // Without a thread there is nothing to be done about it either.
+    drop(watching);
 }
 
 /// What Windows says about it, or at least its number.
@@ -68,7 +60,7 @@ fn free() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 }
 
-fn watch(other: Other, art: &Path, shared: &Mutex<Shared>, heard: &Heard, orders: &Receiver<Order>, ctx: &egui::Context) {
+fn watch(other: Other, art: &Path, shared: &Mutex<Shared>, heard: &Hearing, orders: &Receiver<Order>, ctx: &egui::Context) {
     free();
     let mut manager = None;
     let mut eye = Eye { other, art, id: String::new(), last: None, since: Instant::now(), read: 0, expect: None };
@@ -91,18 +83,7 @@ fn watch(other: Other, art: &Path, shared: &Mutex<Shared>, heard: &Heard, orders
         };
         heard.playing.store(now.as_ref().is_some_and(|n| n.playing), Relaxed);
         let mut shared = shared.lock().unwrap();
-        // The clock goes on by itself: only what it can't know is news.
-        let news = match (&shared.now, &now) {
-            (Some(a), Some(b)) => {
-                let same = Now { position: b.position, at: b.at, ..a.clone() } == *b;
-                !same || (a.position() - b.position()).abs() > 0.7
-            }
-            (None, None) => false,
-            _ => true,
-        };
-        if news {
-            shared.now = now;
-        }
+        let news = shared.update(now);
         let trouble_news = trouble.is_some() && shared.trouble != trouble;
         if trouble_news {
             shared.trouble = trouble;
@@ -128,7 +109,7 @@ struct Eye<'a> {
 }
 
 impl Eye<'_> {
-    fn look(&mut self, manager: &Manager, order: Option<Order>, heard: &Heard) -> Result<Option<Now>> {
+    fn look(&mut self, manager: &Manager, order: Option<Order>, heard: &Hearing) -> Result<Option<Now>> {
         let Some(session) = self.pick(manager)? else {
             if matches!(order, Some(Order::Expect)) {
                 self.expect = Some((String::new(), Instant::now()));
@@ -193,6 +174,8 @@ impl Eye<'_> {
                 };
                 drop(session.TryChangeAutoRepeatModeAsync(mode)?);
             }
+            // That is its own.
+            Order::Volume(_) => {}
             Order::Expect => {
                 self.expect = Some((self.last.as_ref().map_or_else(String::new, |n| n.title.clone()), Instant::now()));
                 drop(session.TryPauseAsync()?);
@@ -216,7 +199,7 @@ impl Eye<'_> {
         }
         if COVER.get(self.read).is_some_and(|due| self.since.elapsed() >= *due) {
             self.read += 1;
-            if let Ok(id) = about.Thumbnail().and_then(|t| picture(&t)).and_then(|bytes| keep(self.art, &bytes)) {
+            if let Ok(Some(id)) = about.Thumbnail().and_then(|t| picture(&t)).map(|bytes| super::keep(self.art, &bytes)) {
                 cover = Some(id);
             }
         }
@@ -240,7 +223,7 @@ impl Eye<'_> {
             _ => Repeat::Off,
         });
         let can_seek = length > 0.0 && can.IsPlaybackPositionEnabled()?;
-        Ok(Some(Now { title, artist, album, cover, length, position, at: Instant::now(), playing, shuffle, repeat, can_seek }))
+        Ok(Some(Now { title, artist, album, cover, length, position, at: Instant::now(), playing, shuffle, repeat, can_seek, volume: None, ad: false }))
     }
 }
 
@@ -255,15 +238,6 @@ fn picture(from: &IRandomAccessStreamReference) -> Result<Vec<u8>> {
     let mut bytes = vec![0; got as usize];
     reader.ReadBytes(&mut bytes)?;
     Ok(bytes)
-}
-
-/// Puts a cover among the artwork, and returns its id there.
-fn keep(art: &Path, bytes: &[u8]) -> Result<String> {
-    let mut hash = DefaultHasher::new();
-    bytes.hash(&mut hash);
-    let id = format!("follow-{:016x}", hash.finish());
-    crate::art::put(art, &id, bytes).map_err(|_| Error::empty())?;
-    Ok(id)
 }
 
 /// How well the app with this name fits, if it can be the one.
@@ -337,7 +311,7 @@ enum Whom {
     Everything,
 }
 
-fn listen(heard: &Heard, tap: &Tap, shared: &Mutex<Shared>) {
+fn listen(heard: &Hearing, tap: &Tap, shared: &Mutex<Shared>) {
     free();
     // A program that was said to play while nothing came from it.
     let mut deaf = 0;
@@ -347,7 +321,12 @@ fn listen(heard: &Heard, tap: &Tap, shared: &Mutex<Shared>) {
             continue;
         }
         let program = heard.program.load(Relaxed);
-        let mut whom = if program == 0 || program == deaf { Whom::AllBut(std::process::id()) } else { Whom::Only(program) };
+        let mut whom = match program {
+            0 => Whom::AllBut(std::process::id()),
+            id if id != deaf => Whom::Only(id),
+            id if id == std::process::id() => Whom::Everything,
+            _ => Whom::AllBut(std::process::id()),
+        };
         let trouble = loop {
             let end = hear(whom, heard, tap);
             if matches!((whom, &end), (Whom::Only(_), Ok(End::Silent))) {
@@ -355,6 +334,8 @@ fn listen(heard: &Heard, tap: &Tap, shared: &Mutex<Shared>) {
             }
             whom = match (whom, end) {
                 (_, Ok(End::Changed)) => break None,
+                // A page in this window: all but this program would be all but that.
+                (Whom::Only(id), _) if id == std::process::id() => Whom::Everything,
                 (Whom::Only(_), _) => Whom::AllBut(std::process::id()),
                 (Whom::AllBut(_), Err(_)) => Whom::Everything,
                 (_, Ok(End::Silent)) => break None,
@@ -378,7 +359,7 @@ enum End {
 const RATE: u32 = 48_000;
 
 /// Passes what is heard on to the visualizers until it ends.
-fn hear(whom: Whom, heard: &Heard, tap: &Tap) -> Result<End> {
+fn hear(whom: Whom, heard: &Hearing, tap: &Tap) -> Result<End> {
     let program = heard.program.load(Relaxed);
     let event = Event::new()?;
     // SAFETY: the client and what it gives out live until the end of this function, and each packet
@@ -523,7 +504,7 @@ mod tests {
         }
         free();
         for whom in [Whom::Only(std::process::id()), Whom::AllBut(std::process::id()), Whom::Everything] {
-            let (heard, tap) = (Arc::new(Heard::default()), Tap::default());
+            let (heard, tap) = (Arc::new(Hearing::default()), Tap::default());
             heard.playing.store(true, Relaxed);
             let stop = heard.clone();
             std::thread::spawn(move || {

@@ -3,7 +3,9 @@
 //! what is playing and passes on its buttons (as on its own volume panel), and lets it hear what
 //! another one plays. That is only measured for the visualizers, never kept.
 
-use std::path::PathBuf;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -61,6 +63,10 @@ pub struct Now {
     pub shuffle: Option<bool>,
     pub repeat: Option<Repeat>,
     pub can_seek: bool,
+    /// Its volume, where it can be changed from here.
+    pub volume: Option<f64>,
+    /// An advertisement rather than music.
+    pub ad: bool,
 }
 
 impl Now {
@@ -103,15 +109,61 @@ pub enum Order {
     Seek(f64),
     Shuffle(bool),
     Repeat(Repeat),
+    Volume(f64),
     /// Something else is about to be opened in it: this one stops, and that plays once it is there.
     Expect,
 }
 
 #[derive(Default)]
-struct Shared {
-    now: Option<Now>,
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Shared {
+    pub now: Option<Now>,
     /// Why it can't be followed, or not heard.
     trouble: Option<String>,
+    /// For a page inside this window: its cover's address, and its id once it is here; and since when
+    /// it is waited for.
+    pub art: (String, Option<String>),
+    pub waiting: Option<Instant>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Shared {
+    /// Takes in what plays now, and says whether that is news.
+    pub fn update(&mut self, now: Option<Now>) -> bool {
+        // The clock goes on by itself: only what it can't know is news.
+        let news = match (&self.now, &now) {
+            (Some(a), Some(b)) => {
+                let same = Now { position: b.position, at: b.at, ..a.clone() } == *b;
+                !same || (a.position() - b.position()).abs() > 0.7
+            }
+            (None, None) => false,
+            _ => true,
+        };
+        if news {
+            self.now = now;
+        }
+        news
+    }
+}
+
+/// Puts a cover among the artwork, and returns its id there.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn keep(art: &Path, bytes: &[u8]) -> Option<String> {
+    let mut hash = DefaultHasher::new();
+    bytes.hash(&mut hash);
+    let id = format!("follow-{:016x}", hash.finish());
+    crate::art::put(art, &id, bytes).ok()?;
+    Some(id)
+}
+
+/// What the thread that listens has to know.
+#[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Hearing {
+    pub over: AtomicBool,
+    pub playing: AtomicBool,
+    /// The program to listen to, or 0 when it isn't known: then to all but this one.
+    pub program: AtomicU32,
 }
 
 /// An app being followed, until this is dropped.
@@ -120,18 +172,57 @@ pub struct Follow {
     shared: Arc<Mutex<Shared>>,
     orders: Sender<Order>,
     pub tap: Arc<Tap>,
+    /// Its website inside this window, and what listens to that.
+    #[cfg(windows)]
+    page: Option<(crate::web::Page, Arc<Hearing>)>,
 }
 
 impl Follow {
     /// Covers go to `art`, where artwork is kept.
     pub fn start(other: Other, art: PathBuf, ctx: egui::Context) -> Self {
         let (orders, coming) = channel();
-        let me = Self { other, shared: Default::default(), orders, tap: Default::default() };
+        let me = Self {
+            other,
+            shared: Default::default(),
+            orders,
+            tap: Default::default(),
+            #[cfg(windows)]
+            page: None,
+        };
         #[cfg(windows)]
         here::start(other, art, me.shared.clone(), me.tap.clone(), coming, ctx);
         #[cfg(not(windows))]
         drop((art, ctx, coming));
         me
+    }
+
+    /// Opens its website inside this window, at `url`.
+    #[cfg(windows)]
+    pub fn inside(other: Other, url: &str, needs: crate::web::Needs) -> anyhow::Result<Self> {
+        let (shared, tap, heard): (Arc<Mutex<Shared>>, Arc<Tap>, Arc<Hearing>) = Default::default();
+        // The page's programs were started by this one.
+        heard.program.store(std::process::id(), std::sync::atomic::Ordering::Relaxed);
+        let page = crate::web::Page::open(other, url, needs, shared.clone(), heard.clone())?;
+        here::hear_it(heard.clone(), tap.clone(), shared.clone());
+        Ok(Self { other, shared, orders: channel().0, tap, page: Some((page, heard)) })
+    }
+
+    #[cfg(windows)]
+    pub fn page(&mut self) -> Option<&mut crate::web::Page> {
+        self.page.as_mut().map(|(page, _)| page)
+    }
+
+    /// Whether it is inside this window.
+    pub fn is_inside(&self) -> bool {
+        #[cfg(windows)]
+        return self.page.is_some();
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// Whether the new song's cover is on its way, and worth waiting for.
+    pub fn waits(&self) -> bool {
+        self.shared.lock().unwrap().waiting.is_some_and(|since| since.elapsed().as_secs() < 3)
     }
 
     pub fn now(&self) -> Option<Now> {
@@ -143,7 +234,20 @@ impl Follow {
     }
 
     pub fn order(&self, order: Order) {
+        #[cfg(windows)]
+        if let Some((page, _)) = &self.page {
+            return page.order(order);
+        }
         let _ = self.orders.send(order);
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Follow {
+    fn drop(&mut self) {
+        if let Some((_, heard)) = &self.page {
+            heard.over.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
@@ -218,6 +322,8 @@ mod tests {
             shuffle: None,
             repeat: None,
             can_seek: true,
+            volume: None,
+            ad: false,
         }
     }
 

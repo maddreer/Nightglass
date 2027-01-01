@@ -243,16 +243,20 @@ impl App {
     /// The system's media keys and overlay, commands in and what is playing out; and what is playing
     /// on Discord.
     pub(super) fn media_keys(&mut self) {
-        let playing = self.player.status.playing.load(Relaxed);
+        // What plays on a website in this window is Nightglass's to announce, too.
+        let inside = self.following.as_ref().is_some_and(|f| f.is_inside());
+        let playing = if inside { self.is_playing() } else { self.player.status.playing.load(Relaxed) };
         for command in self.controls.commands() {
             // These buttons are for Nightglass's own music: it is back with them.
-            if matches!(command, np::Command::PlayPause | np::Command::Play | np::Command::Next | np::Command::Previous) {
+            if !inside && matches!(command, np::Command::PlayPause | np::Command::Play | np::Command::Next | np::Command::Previous) {
                 self.unfollow(true);
             }
             match command {
                 np::Command::PlayPause => self.apply(Action::Toggle),
                 np::Command::Play if !playing => self.apply(Action::Toggle),
                 np::Command::Pause | np::Command::Stop if playing => self.apply(Action::Toggle),
+                np::Command::Next if inside => self.apply(Action::Next),
+                np::Command::Previous if inside => self.apply(Action::Prev),
                 np::Command::Next => self.next(),
                 np::Command::Previous => self.prev(),
                 np::Command::SetPosition { position, .. } => self.apply(Action::Seek(position.as_secs_f64())),
@@ -260,14 +264,14 @@ impl App {
                 _ => {}
             }
         }
-        let current = self.queue.current();
-        let playback = match (current, playing) {
+        let current = if inside { self.shown() } else { self.queue.current().cloned() };
+        let playback = match (&current, playing) {
             (None, _) => np::Playback::Stopped,
             (Some(_), true) => np::Playback::Playing,
             (Some(_), false) => np::Playback::Paused,
         };
         // The cover as a file, which is all that Windows takes.
-        let cover = current.and_then(|t| t.cover.clone());
+        let cover = current.as_ref().and_then(|t| t.cover.clone());
         if self.cover_file.0 != cover {
             self.cover_file = (cover.clone(), None);
             self.cover_wait = None;
@@ -296,14 +300,15 @@ impl App {
         }
         // The controls are told every frame; they pass on what changed, and the position now and
         // then. Until the track's own sound is in, the player still has the last one's position.
-        let current = self.queue.current();
         let at = match self.restored {
+            _ if inside => self.position(),
             Some(at) => at,
-            None if current.map(|t| t.id) == self.sent.0 && self.player.status.loads.load(Relaxed) == self.sent.1 => self.player.status.position(),
+            None if current.as_ref().map(|t| t.id) == self.sent.0 && self.player.status.loads.load(Relaxed) == self.sent.1 => self.player.status.position(),
             None => 0.0,
         };
-        let track = current.map(|t| np::Track {
-            id: t.id.to_string(),
+        let track = current.as_ref().map(|t| np::Track {
+            // On a website songs have no number.
+            id: if inside { format!("{} {}", t.title, t.artist) } else { t.id.to_string() },
             title: t.title.clone(),
             artists: vec![t.artist.clone()],
             album: t.album.clone(),
@@ -316,12 +321,15 @@ impl App {
         // A track is announced together with its cover. Windows goes on showing the last cover until it
         // is given another, and some of what reads it (Kitsune UI) looks only once, as the title changes.
         let left = self.cover_wait.map_or(Duration::ZERO, |until| until.saturating_duration_since(Instant::now()));
-        if left.is_zero() {
+        if self.following.as_ref().is_some_and(|f| f.waits()) {
+            self.ctx.request_repaint_after(Duration::from_millis(200));
+        } else if left.is_zero() {
             self.controls.update(np::State { playback, track, position: Duration::from_secs_f64(at.max(0.0)), ..Default::default() });
         } else {
             self.ctx.request_repaint_after(left);
         }
-        let started = tidal::now() as i64 - self.player.status.position().round() as i64;
-        self.discord.show(current.filter(|_| playing && self.settings.discord).map(|t| (t, started)));
+        let started = tidal::now() as i64 - at.round() as i64;
+        // Discord links to TIDAL, so it has to be there.
+        self.discord.show(current.as_ref().filter(|t| playing && t.id != 0 && self.settings.discord).map(|t| (t, started)));
     }
 }

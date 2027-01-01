@@ -60,6 +60,10 @@ pub struct Settings {
     /// Where the mini player was, and its size.
     pub mini: Option<[f32; 4]>,
     pub maximized: bool,
+    /// YouTube Music and Spotify show inside this window, rather than being followed elsewhere.
+    pub inside: bool,
+    /// No advertisements in YouTube Music's page there.
+    pub block_ads: bool,
     /// Playlists of other services, in the sidebar.
     pub links: Vec<crate::links::Link>,
     /// Each kind of list page's sort, and whether it is reversed.
@@ -94,6 +98,8 @@ impl Default for Settings {
             window: None,
             mini: None,
             maximized: false,
+            inside: true,
+            block_ads: false,
             links: Vec::new(),
             sorts: HashMap::new(),
         }
@@ -266,6 +272,16 @@ fn cards(ui: &mut Ui, s: &mut Settings, themes: &Catalog<Palette>, kitsune: bool
         }
     });
     card(ui, "Equalizer", |ui| crate::app::equalizer::panel(ui, &mut s.equalizer));
+    if crate::follow::possible() {
+        card(ui, "YouTube Music and Spotify", |ui| {
+            let text = "Their websites open in this window. Off, Nightglass follows what plays in your browser or the Spotify app";
+            row(ui, "Show them inside Nightglass", text, |ui| switch(ui, &mut s.inside));
+            if s.inside {
+                let text = "No ads in YouTube Music's page. YouTube's terms don't allow ad blockers, so this is your choice; its changes can break it at times";
+                row(ui, "Block ads in YouTube Music", text, |ui| switch(ui, &mut s.block_ads));
+            }
+        });
+    }
     card(ui, "Window", |ui| {
         row(ui, "Close to tray", "Closing the window keeps Nightglass playing in the system tray", |ui| switch(ui, &mut s.close_to_tray));
     });

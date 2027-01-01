@@ -107,6 +107,8 @@ pub enum Action {
     /// Follow what another app plays (see `follow`), or no more.
     Follow(crate::follow::Other),
     Unfollow,
+    /// Show its website (true) or what plays there.
+    Site(bool),
     /// Play this track here, in place of the same one in the app that is followed.
     PlayHere(Box<Track>),
     /// Play the playlist of another service at this place in the sidebar, or take it out.
@@ -197,6 +199,12 @@ pub struct App {
     /// The app that is followed, and whether its page shows.
     following: Option<follow::Following>,
     follow_open: bool,
+    /// That page shows the app's website where it is inside this window, rather than what plays; and
+    /// where that goes this frame.
+    site: bool,
+    site_place: Option<egui::Rect>,
+    /// How loud that was just made, and when (egui time): the website says so itself a moment later.
+    made_loud: Option<(f64, f64)>,
     /// The settings show in place of the page.
     settings_open: bool,
     /// Lyrics for a track id: None while they load, or why they couldn't be had.
@@ -322,6 +330,9 @@ impl App {
             update: None,
             following: None,
             follow_open: false,
+            site: true,
+            site_place: None,
+            made_loud: None,
             settings_open: false,
             lyrics: None,
             lyric_line: None,
@@ -689,6 +700,7 @@ impl App {
             Action::Mini => self.set_mini(!self.mini),
             Action::Follow(other) => self.follow(other),
             Action::Unfollow => self.unfollow(false),
+            Action::Site(on) => (self.site, self.follow_open) = (on, true),
             Action::PlayHere(track) => self.start(vec![*track], 0, false, None),
             Action::PlayLink(at) => self.play_link(at),
             Action::RemoveLink(at) => {
@@ -720,6 +732,8 @@ impl eframe::App for App {
         crate::leave::hide(mini::WINDOW.load(Relaxed));
         crate::leave::soon(Duration::from_secs(8));
         crate::through::stop();
+        // The website closes as it should, which keeps its sign-in.
+        self.following = None;
         if let Some(gl) = gl {
             crate::glass::close(gl);
         }
@@ -814,6 +828,7 @@ impl eframe::App for App {
         for action in actions {
             self.apply(action);
         }
+        self.place_site();
         self.wake_while_playing();
         window::resize_edges(&ctx);
     }
@@ -955,6 +970,9 @@ impl App {
             self.player.send(Cmd::Device(self.settings.device.clone()));
         }
         self.apply_theme();
+        if (before.inside, before.block_ads) != (self.settings.inside, self.settings.block_ads) {
+            self.refollow();
+        }
         if before.normalize != self.settings.normalize {
             self.apply_gain();
         }

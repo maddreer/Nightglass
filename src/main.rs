@@ -33,6 +33,8 @@ mod tidal;
 mod updates;
 mod view;
 mod visual;
+#[cfg(windows)]
+mod web;
 mod widgets;
 
 use std::io::Write;

@@ -17,7 +17,7 @@ After that Nightglass finds its own updates.
 - Eight visualizers with floor reflections in 3D, in four colour modes; F11 fills the screen
 - Eight themes with real bending glass over your wallpaper or whatever is behind the window, and a switch to match [Kitsune UI](https://github.com/maddreer/Dynamio-Install)
 - Your library, search, playlists, queue, radio and synced lyrics
-- Follows YouTube Music and Spotify: what plays there shows here, with its buttons, the visualizers and, where TIDAL has the song, synced lyrics (Windows)
+- YouTube Music and Spotify in the same window, or followed wherever they play, with the player bar, the visualizers and, where TIDAL has the song, synced lyrics (Windows)
 - Discord status, Last.fm, media keys and the system's media controls
 - One small program: no browser or Electron inside
 
@@ -43,7 +43,9 @@ install notes on its page first. Nightglass works fine without it.
 
 ## YouTube Music and Spotify
 
-Pick one under "Follow another app" and play something in it. Nightglass shows the song and controls it through Windows' own media controls, and the visualizers move to its sound, which is measured and never kept. It doesn't sign in to these services, and nothing is downloaded from them but the names of playlists you add by their link. Each song's title is looked up on TIDAL to find its lyrics. The equalizer, crossfade and volume stay with the app that plays.
+Pick one under "Other music" and its own website opens inside Nightglass, with its own sign-in. Nightglass shows the song in the player bar, controls it, and the visualizers move to its sound, which is measured and never kept. Or turn off "Show them inside Nightglass" in the settings, and it follows what plays in your browser or the Spotify app through Windows' own media controls.
+
+Nothing is downloaded from these services but covers and the names of playlists you add by their link. Each song's title is looked up on TIDAL to find its lyrics. The equalizer and crossfade are for TIDAL only. An ad blocker for YouTube Music's page is in the settings; it is off unless you turn it on, as YouTube's terms don't allow them.
 
 ## Good to know
 

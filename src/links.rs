@@ -52,6 +52,12 @@ impl Link {
         }
     }
 
+    /// The same for a page inside this window, which starts it (see `web/page.js`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn inside(&self) -> String {
+        self.address() + if self.of == Other::Spotify { "#play" } else { "" }
+    }
+
     /// Asks the service for its name, in the way it offers to everyone. Private ones have none.
     pub async fn named(mut self) -> Result<Self> {
         let (at, of) = match self.of {

@@ -28,6 +28,16 @@ impl Following {
         self.app.other
     }
 
+    /// Whether its website shows inside this window.
+    pub fn is_inside(&self) -> bool {
+        self.app.is_inside()
+    }
+
+    /// Whether its new song is better announced a moment later, together with the cover.
+    pub fn waits(&self) -> bool {
+        self.app.waits()
+    }
+
     pub fn tap(&self) -> &crate::spectrum::Tap {
         &self.app.tap
     }
@@ -67,11 +77,78 @@ impl App {
             if self.player.status.playing.load(Relaxed) {
                 self.player.send(Cmd::Toggle);
             }
-            let app = Follow::start(other, self.cache.join("art"), self.ctx.clone());
-            self.following = Some(Following { app, now: None, sought: None, found: None });
-            (self.lyrics, self.lyric_line, self.dragging) = (None, None, None);
+            self.message = None;
+            self.begin(other, other.address());
         }
-        (self.follow_open, self.settings_open, self.lyrics_open, self.message) = (true, false, false, None);
+        (self.follow_open, self.site, self.settings_open, self.lyrics_open) = (true, true, false, false);
+    }
+
+    /// Opens its website inside this window, or follows it wherever it is.
+    fn begin(&mut self, other: Other, url: &str) {
+        // One goes before the other comes.
+        self.following = None;
+        let app = self.inside(other, url).unwrap_or_else(|| Follow::start(other, self.cache.join("art"), self.ctx.clone()));
+        self.following = Some(Following { app, now: None, sought: None, found: None });
+        (self.lyrics, self.lyric_line, self.dragging) = (None, None, None);
+    }
+
+    #[cfg(windows)]
+    fn inside(&mut self, other: Other, url: &str) -> Option<Follow> {
+        if !self.settings.inside {
+            return None;
+        }
+        let needs = crate::web::Needs {
+            window: super::mini::WINDOW.load(Relaxed),
+            data: self.data.clone(),
+            art: self.cache.join("art"),
+            rt: self.rt.handle().clone(),
+            ctx: self.ctx.clone(),
+            block_ads: self.settings.block_ads,
+        };
+        match Follow::inside(other, url, needs) {
+            Ok(app) => Some(app),
+            Err(e) => {
+                self.fail(format!("{} can't show in here, so it is followed in your browser: {e:#}", other.name()));
+                None
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn inside(&mut self, _: Other, _: &str) -> Option<Follow> {
+        None
+    }
+
+    /// What the settings say about it has changed.
+    pub(super) fn refollow(&mut self) {
+        let Some(f) = &mut self.following else { return };
+        let other = f.other();
+        #[cfg(windows)]
+        let url = f.app.page().and_then(|page| page.url());
+        #[cfg(not(windows))]
+        let url: Option<String> = None;
+        self.begin(other, &url.unwrap_or_else(|| other.address().into()));
+    }
+
+    /// Once a frame, when all else is drawn: puts the website where its page is, or away when
+    /// something else shows there or over it.
+    pub(super) fn place_site(&mut self) {
+        let place = self.site_place.take();
+        #[cfg(windows)]
+        if let Some(page) = self.following.as_mut().and_then(|f| f.app.page()) {
+            let over = self.dialog.is_some() || egui::Popup::is_any_open(&self.ctx);
+            let scale = self.ctx.pixels_per_point();
+            page.place(place.filter(|_| !over).map(|r| {
+                let r = r * scale;
+                [r.left(), r.top(), r.width(), r.height()].map(|v| v.round() as i32)
+            }));
+            // A click out here takes the keyboard with it.
+            if self.ctx.input(|i| i.pointer.any_pressed()) {
+                page.let_go();
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = place;
     }
 
     /// Back to TIDAL. The other app stops too if something else is to play.
@@ -102,11 +179,17 @@ impl App {
         None
     }
 
+    pub(super) fn pass_volume(&self, to: f64) {
+        if let Some(f) = &self.following {
+            f.app.order(Order::Volume(to));
+        }
+    }
+
     /// Once a frame: what the followed app plays now, and the same on TIDAL when it is a new song.
     pub(super) fn tend_follow(&mut self) {
         let Some(f) = &mut self.following else { return };
         f.now = f.app.now();
-        let Some(now) = f.now.clone() else { return };
+        let Some(now) = f.now.clone().filter(|n| !n.ad) else { return };
         // The length often comes a moment after the title, and it tells recordings apart.
         let new = f.sought.as_ref().is_none_or(|s| s.differs(&now) || (s.length == 0.0 && now.length > 0.0));
         if !new {
@@ -140,7 +223,21 @@ impl App {
     /// Plays a playlist of another service, and follows it.
     pub(super) fn play_link(&mut self, index: usize) {
         let Some(link) = self.settings.links.get(index).cloned() else { return };
+        #[cfg(windows)]
+        if self.settings.inside {
+            if self.following.as_ref().is_none_or(|f| f.other() != link.of || !f.is_inside()) {
+                if self.player.status.playing.load(Relaxed) {
+                    self.player.send(Cmd::Toggle);
+                }
+                self.begin(link.of, &link.inside());
+            } else if let Some(page) = self.following.as_mut().and_then(|f| f.app.page()) {
+                page.load(&link.inside());
+            }
+        }
         self.follow(link.of);
+        if self.following.as_ref().is_some_and(Following::is_inside) {
+            return;
+        }
         if let Some(f) = &self.following {
             f.app.order(Order::Expect);
         }
@@ -181,7 +278,12 @@ impl App {
 
     /// The page with what the followed app plays.
     pub(super) fn follow_page(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        if self.site && self.following.as_ref().is_some_and(Following::is_inside) {
+            self.site_place = Some(ui.available_rect_before_wrap().shrink2(vec2(2.0, 6.0)));
+            return;
+        }
         let Some(f) = &self.following else { return };
+        let inside = f.is_inside();
         let (other, track, same) = (f.other(), self.shown(), f.same().cloned());
         let trouble = f.app.trouble();
         let full = ui.available_rect_before_wrap();
@@ -221,6 +323,7 @@ impl App {
                         ui.add(big(&format!("Nothing is playing in {}", other.name()), 28.0));
                         ui.add_space(4.0);
                         let text = match other {
+                            _ if inside => "Play something on its website, and it shows up here.",
                             Other::YouTube => "Play something in YouTube Music in your browser, and it shows up here.",
                             Other::Spotify => "Play something in Spotify, and it shows up here.",
                         };
@@ -234,7 +337,11 @@ impl App {
                         let button = egui::Button::new(RichText::new(text).font(semibold(13.0)).color(ink)).fill(fill).corner_radius(16);
                         clickable(ui.add(button.min_size(vec2(0.0, 32.0)))).clicked()
                     };
-                    if button(ui, &format!("Open {}", other.name()), track.is_none()) {
+                    if inside {
+                        if button(ui, "Show the website", track.is_none()) {
+                            actions.push(Action::Site(true));
+                        }
+                    } else if button(ui, &format!("Open {}", other.name()), track.is_none()) {
                         let _ = open::that(other.address());
                     }
                     if let Some(same) = same
