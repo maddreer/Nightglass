@@ -58,3 +58,7 @@ Based on Riptide 0.2.0 by pherber3 (MIT, see LICENSE).
 - YouTube Music and Spotify open inside Nightglass, each on its own page with its own sign-in. The player bar, media keys, visualizers, lyrics and mini player go with them. Following them in the browser or their app is still there, in the settings.
 - An ad blocker for YouTube Music's page, off unless you turn it on.
 - Spotify's playlists have a heading of their own in the sidebar.
+
+## 0.8.1
+- The equalizer works on YouTube Music and Spotify inside Nightglass, from its button in the player bar.
+- The visualizers get YouTube Music's sound straight from its page, so they move with it whatever the sound goes out through. Spotify's too, when Windows doesn't let it be heard.

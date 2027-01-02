@@ -33,6 +33,10 @@ impl Following {
         self.app.is_inside()
     }
 
+    pub fn has_equalizer(&self) -> bool {
+        self.app.has_equalizer()
+    }
+
     /// Whether its new song is better announced a moment later, together with the cover.
     pub fn waits(&self) -> bool {
         self.app.waits()
@@ -188,6 +192,8 @@ impl App {
     /// Once a frame: what the followed app plays now, and the same on TIDAL when it is a new song.
     pub(super) fn tend_follow(&mut self) {
         let Some(f) = &mut self.following else { return };
+        #[cfg(windows)]
+        f.app.tend(&self.settings.equalizer);
         f.now = f.app.now();
         let Some(now) = f.now.clone().filter(|n| !n.ad) else { return };
         // The length often comes a moment after the title, and it tells recordings apart.

@@ -15,7 +15,84 @@
         if (at) session.setPositionState = state => { place = { ...state, since: performance.now() }; at(state); };
     }
     const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function () { media = this; return play.apply(this, arguments); };
+    HTMLMediaElement.prototype.play = function () {
+        media = this;
+        // YouTube's sound always goes through here; Spotify's only when there is a need for it.
+        if (youtube || needed) route(this);
+        return play.apply(this, arguments);
+    };
+
+    // The equalizer, the same ten bands as Nightglass's own, and what the visualizers see of the sound.
+    const PITCHES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+    const PLAIN = 'nightglass-plain', WEEK = 7 * 24 * 3600 * 1000;
+    const routed = new WeakSet();
+    let needed = false, sound = null, curve = '', heard = false, silent = 0;
+    const plain = () => Date.now() - Number(localStorage.getItem(PLAIN) || 0) < WEEK;
+
+    const build = () => {
+        const context = new AudioContext({ latencyHint: 'playback' });
+        const level = context.createGain();
+        const bands = PITCHES.map(pitch => {
+            const band = context.createBiquadFilter();
+            band.type = 'peaking';
+            band.frequency.value = pitch;
+            band.Q.value = 1.41;
+            return band;
+        });
+        const last = bands.reduce((from, band) => (from.connect(band), band), level);
+        last.connect(context.destination);
+        // Hands on what goes out, in small pieces; nothing comes out of it itself.
+        const ear = context.createScriptProcessor(1024, 2, 2);
+        ear.onaudioprocess = event => {
+            const it = element();
+            if (!it || it.paused) return;
+            const [left, right] = [0, 1].map(i => event.inputBuffer.getChannelData(i));
+            const whole = new Int16Array(left.length * 2);
+            // As loud as the music is, however low it is turned.
+            const gain = it.volume > 0 ? 32767 / Math.max(it.volume, 0.05) : 0;
+            let any = false;
+            for (let i = 0; i < left.length; i++) {
+                any ||= left[i] !== 0 || right[i] !== 0;
+                whole[2 * i] = Math.max(-32767, Math.min(32767, left[i] * gain));
+                whole[2 * i + 1] = Math.max(-32767, Math.min(32767, right[i] * gain));
+            }
+            heard ||= any;
+            window.ipc?.postMessage(`s${context.sampleRate},${btoa(String.fromCharCode(...new Uint8Array(whole.buffer)))}`);
+        };
+        last.connect(ear);
+        ear.connect(context.destination);
+        return { context, level, bands };
+    };
+
+    const shape = () => {
+        if (!sound || !curve) return;
+        const [level, ...gains] = curve.split(' ').map(Number);
+        const now = sound.context.currentTime;
+        sound.level.gain.setTargetAtTime(level, now, 0.03);
+        gains.forEach((gain, i) => sound.bands[i].gain.setTargetAtTime(gain, now, 0.03));
+    };
+
+    const route = it => {
+        if (!it || plain()) return;
+        try {
+            if (!sound) { sound = build(); shape(); }
+            sound.context.resume();
+            if (!routed.has(it)) {
+                sound.context.createMediaElementSource(it).connect(sound.level);
+                routed.add(it);
+            }
+        } catch { /* It plays as it would without this. */ }
+    };
+
+    // Protected music may come out of it as silence. Then the page starts over without it.
+    setInterval(() => {
+        const it = element();
+        const quiet = it && routed.has(it) && !heard && !it.paused && !it.muted && it.volume > 0 && it.readyState > 2 && !advert();
+        silent = quiet ? silent + 1 : 0;
+        if (silent < 8) return;
+        localStorage.setItem(PLAIN, Date.now());
+        location.reload();
+    }, 1000);
 
     const one = query => document.querySelector(query);
     const player = () => youtube ? one('#movie_player') : null;
@@ -29,6 +106,7 @@
 
     const tell = () => {
         const about = session?.metadata, it = element();
+        if (youtube && it && !it.paused && !routed.has(it)) route(it);
         let now = null;
         if (about?.title && it) {
             const art = [...(about.artwork || [])].sort((a, b) => parseInt(b.sizes) - parseInt(a.sizes))[0];
@@ -42,6 +120,7 @@
                 title: about.title, artist: about.artist || '', album: about.album || '', art: art?.src || '',
                 playing, position, length, ad: advert(), shuffle: state(shuffle()) ?? null, repeat: state(repeat()) ?? null,
                 volume: player()?.getVolume?.() ?? null, seek: !!(does.seekto || youtube),
+                curve, plain: plain(),
             };
         }
         window.ipc?.postMessage(JSON.stringify(now));
@@ -61,6 +140,12 @@
                 case 'seek': if (advert()) break; me?.seekTo ? me.seekTo(to, true) : does.seekto?.({ action: 'seekto', seekTime: to }); break;
                 case 'shuffle': shuffle()?.click(); break;
                 case 'repeat': repeat()?.click(); break;
+                case 'curve':
+                    curve = to;
+                    if (to.split(' ').slice(1).some(Number)) { needed = true; route(it); }
+                    shape();
+                    return;
+                case 'route': needed = true; route(it); return;
                 case 'volume': me?.unMute?.(); me?.setVolume?.(to); break;
             }
             setTimeout(tell, 120);

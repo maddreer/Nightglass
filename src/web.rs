@@ -8,13 +8,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow};
+use base64::Engine;
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
 use serde::Deserialize;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
+use crate::equalizer::{self, Curve};
 use crate::follow::{Hearing, Now, Order, Other, Shared};
 use crate::queue::Repeat;
+use crate::spectrum::Tap;
 
 /// What the script in the page says.
 #[derive(Deserialize)]
@@ -31,6 +34,8 @@ struct Report {
     repeat: Option<String>,
     volume: Option<f64>,
     seek: bool,
+    curve: String,
+    plain: bool,
 }
 
 /// The program's own window, which the page goes into.
@@ -49,6 +54,10 @@ pub struct Page {
     _context: Box<WebContext>,
     /// Where it shows, in pixels of the window, if it does.
     place: Option<[i32; 4]>,
+    other: Other,
+    /// When the equalizer was last sent, and since when it plays without being heard.
+    sent: Option<Instant>,
+    unheard: Option<Instant>,
 }
 
 /// Whose page this address is, as far as it matters: its host.
@@ -88,7 +97,7 @@ pub struct Needs {
 }
 
 impl Page {
-    pub fn open(other: Other, url: &str, needs: Needs, shared: Arc<Mutex<Shared>>, heard: Arc<Hearing>) -> Result<Self> {
+    pub fn open(other: Other, url: &str, needs: Needs, shared: Arc<Mutex<Shared>>, heard: Arc<Hearing>, tap: Arc<Tap>) -> Result<Self> {
         let parent = Parent(std::num::NonZeroIsize::new(needs.window).ok_or_else(|| anyhow!("there is no window yet"))?);
         let mut context = Box::new(WebContext::new(Some(needs.data.join("web"))));
         let script = format!("const ADS = {};\n{}", needs.block_ads, include_str!("web/page.js"));
@@ -129,11 +138,17 @@ impl Page {
                 if from != right {
                     return;
                 }
+                if let Some(piece) = message.body().strip_prefix('s') {
+                    if sounds(piece, &tap) {
+                        heard.fed.store(true, Relaxed);
+                    }
+                    return;
+                }
                 let Ok(report) = serde_json::from_str::<Option<Report>>(message.body()) else { return };
                 hear_of(other, report, &shared, &heard, &folder, &rt, &ctx);
             })
             .build_as_child(&parent)?;
-        Ok(Self { view, _context: context, place: None })
+        Ok(Self { view, _context: context, place: None, other, sent: None, unheard: None })
     }
 
     /// Shows the page there, in pixels of the window, or hides it. It goes on playing either way.
@@ -152,6 +167,27 @@ impl Page {
             }
         }
         self.place = place;
+    }
+
+    /// Gives the page the equalizer's curve when it has another one, and has it tell what it sounds
+    /// like if Windows doesn't let that be heard.
+    pub fn tend(&mut self, playing: bool, has: &str, equalizer: &Curve, heard: &Hearing) {
+        let wanted = curve(equalizer);
+        if wanted != has && self.sent.is_none_or(|t| t.elapsed().as_millis() > 400) {
+            self.sent = Some(Instant::now());
+            self.run(&format!("'curve', '{wanted}'"));
+        }
+        // YouTube's tells anyway.
+        if self.other == Other::YouTube || !playing || heard.heard.load(Relaxed) || heard.fed.load(Relaxed) {
+            self.unheard = None;
+        } else if self.unheard.get_or_insert_with(Instant::now).elapsed().as_secs() >= 7 {
+            self.unheard = None;
+            self.run("'route'");
+        }
+    }
+
+    fn run(&self, what: &str) {
+        let _ = self.view.evaluate_script(&format!("window.nightglass?.do({what})"));
     }
 
     /// The keyboard goes back to the rest of the window.
@@ -178,8 +214,26 @@ impl Page {
             Order::Repeat(_) => "'repeat'".into(),
             Order::Volume(to) => format!("'volume', {:.0}", (to * 100.0).clamp(0.0, 100.0)),
         };
-        let _ = self.view.evaluate_script(&format!("window.nightglass?.do({what})"));
+        self.run(&what);
     }
+}
+
+/// The equalizer as the page takes it: how loud all of it is, and each band in dB.
+fn curve(equalizer: &Curve) -> String {
+    let gains = if equalizer.on { equalizer.gains.map(|g| g.clamp(-equalizer::MOST, equalizer::MOST)) } else { Default::default() };
+    let level = 10f32.powf(-equalizer::headroom(&gains) / 20.0);
+    let gains: Vec<String> = gains.iter().map(|g| format!("{g:.1}")).collect();
+    format!("{level:.3} {}", gains.join(" "))
+}
+
+/// Passes a piece of sound from the page on to the visualizers: its rate, and 16-bit samples of two
+/// channels in base64.
+fn sounds(piece: &str, tap: &Tap) -> bool {
+    let Some((rate, samples)) = piece.split_once(',') else { return false };
+    let (Ok(rate @ 8_000..=384_000), Ok(bytes)) = (rate.parse::<u32>(), base64::engine::general_purpose::STANDARD.decode(samples)) else { return false };
+    tap.set_rate(rate);
+    tap.push(bytes.chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0), 2, 1.0);
+    true
 }
 
 fn hear_of(
@@ -193,6 +247,9 @@ fn hear_of(
 ) {
     heard.playing.store(report.as_ref().is_some_and(|r| r.playing), Relaxed);
     let mut state = shared.lock().unwrap();
+    if let Some(r) = &report {
+        (state.curve, state.plain) = (r.curve.clone(), r.plain);
+    }
     let now = report.map(|r| {
         let ad = r.ad;
         if r.art != state.art.0 {
@@ -265,8 +322,21 @@ mod tests {
     }
 
     #[test]
+    fn the_curve_and_the_sound_cross_over() {
+        assert_eq!(curve(&Curve::default()), "1.000 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0");
+        let mut loud = Curve { on: true, ..Curve::default() };
+        loud.gains[1] = 6.0;
+        assert!(curve(&loud).starts_with("0.50") && curve(&loud).contains(" 6.0 "), "{}", curve(&loud));
+        let tap = Tap::default();
+        // Two frames: 0x4000 is half of full scale.
+        assert!(sounds(&format!("48000,{}", base64::engine::general_purpose::STANDARD.encode([0, 0x40, 0, 0, 0, 0, 0, 0])), &tap));
+        assert!((tap.loudest() - 0.5).abs() < 0.001);
+        assert!(!sounds("48000,%%", &tap) && !sounds("no", &tap) && !sounds("1,AAAA", &tap));
+    }
+
+    #[test]
     fn what_the_page_says_is_understood() {
-        let said = r#"{"title":"A","artist":"B","album":"","art":"","playing":true,"position":3.5,"length":200,"ad":false,"shuffle":"false","repeat":"mixed","volume":50,"seek":true}"#;
+        let said = r#"{"title":"A","artist":"B","album":"","art":"","playing":true,"position":3.5,"length":200,"ad":false,"shuffle":"false","repeat":"mixed","volume":50,"seek":true,"curve":"","plain":false}"#;
         let shared = Arc::new(Mutex::new(Shared::default()));
         let rt = tokio::runtime::Runtime::new().unwrap();
         let heard = Hearing::default();

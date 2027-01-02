@@ -45,7 +45,7 @@ install notes on its page first. Nightglass works fine without it.
 
 Pick one under "Other music" and its own website opens inside Nightglass, with its own sign-in. Nightglass shows the song in the player bar, controls it, and the visualizers move to its sound, which is measured and never kept. Or turn off "Show them inside Nightglass" in the settings, and it follows what plays in your browser or the Spotify app through Windows' own media controls.
 
-Nothing is downloaded from these services but covers and the names of playlists you add by their link. Each song's title is looked up on TIDAL to find its lyrics. The equalizer and crossfade are for TIDAL only. An ad blocker for YouTube Music's page is in the settings; it is off unless you turn it on, as YouTube's terms don't allow them.
+Nothing is downloaded from these services but covers and the names of playlists you add by their link. Each song's title is looked up on TIDAL to find its lyrics. The equalizer works on both inside Nightglass; crossfade is for TIDAL only. An ad blocker for YouTube Music's page is in the settings; it is off unless you turn it on, as YouTube's terms don't allow them.
 
 ## Good to know
 

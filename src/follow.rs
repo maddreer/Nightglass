@@ -124,6 +124,9 @@ pub struct Shared {
     /// it is waited for.
     pub art: (String, Option<String>),
     pub waiting: Option<Instant>,
+    /// The equalizer's curve as that page has it, and whether its sound can't go through one.
+    pub curve: String,
+    pub plain: bool,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -164,6 +167,9 @@ pub struct Hearing {
     pub playing: AtomicBool,
     /// The program to listen to, or 0 when it isn't known: then to all but this one.
     pub program: AtomicU32,
+    /// Something was heard of it; and the page itself says what it sounds like, so listening isn't needed.
+    pub heard: AtomicBool,
+    pub fed: AtomicBool,
 }
 
 /// An app being followed, until this is dropped.
@@ -202,7 +208,7 @@ impl Follow {
         let (shared, tap, heard): (Arc<Mutex<Shared>>, Arc<Tap>, Arc<Hearing>) = Default::default();
         // The page's programs were started by this one.
         heard.program.store(std::process::id(), std::sync::atomic::Ordering::Relaxed);
-        let page = crate::web::Page::open(other, url, needs, shared.clone(), heard.clone())?;
+        let page = crate::web::Page::open(other, url, needs, shared.clone(), heard.clone(), tap.clone())?;
         here::hear_it(heard.clone(), tap.clone(), shared.clone());
         Ok(Self { other, shared, orders: channel().0, tap, page: Some((page, heard)) })
     }
@@ -210,6 +216,21 @@ impl Follow {
     #[cfg(windows)]
     pub fn page(&mut self) -> Option<&mut crate::web::Page> {
         self.page.as_mut().map(|(page, _)| page)
+    }
+
+    /// Once a frame: the equalizer for the page, and a way to its sound if it can't be heard otherwise.
+    #[cfg(windows)]
+    pub fn tend(&mut self, equalizer: &crate::equalizer::Curve) {
+        let Some((page, heard)) = &mut self.page else { return };
+        let state = self.shared.lock().unwrap();
+        if let Some(now) = &state.now {
+            page.tend(now.playing, &state.curve, equalizer, heard);
+        }
+    }
+
+    /// Whether its sound goes through the equalizer.
+    pub fn has_equalizer(&self) -> bool {
+        self.is_inside() && !self.shared.lock().unwrap().plain
     }
 
     /// Whether it is inside this window.

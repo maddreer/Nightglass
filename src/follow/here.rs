@@ -316,7 +316,7 @@ fn listen(heard: &Hearing, tap: &Tap, shared: &Mutex<Shared>) {
     // A program that was said to play while nothing came from it.
     let mut deaf = 0;
     while !heard.over.load(Relaxed) {
-        if !heard.playing.load(Relaxed) {
+        if !heard.playing.load(Relaxed) || heard.fed.load(Relaxed) {
             std::thread::sleep(Duration::from_millis(100));
             continue;
         }
@@ -385,7 +385,7 @@ fn hear(whom: Whom, heard: &Hearing, tap: &Tap) -> Result<End> {
         tap.set_rate(RATE);
         let mut last = Instant::now();
         let end = loop {
-            if heard.over.load(Relaxed) || !heard.playing.load(Relaxed) || heard.program.load(Relaxed) != program {
+            if heard.over.load(Relaxed) || !heard.playing.load(Relaxed) || heard.fed.load(Relaxed) || heard.program.load(Relaxed) != program {
                 break End::Changed;
             }
             if WaitForSingleObject(event.0, 50) != WAIT_OBJECT_0 && last.elapsed() > Duration::from_millis(120) {
@@ -402,6 +402,7 @@ fn hear(whom: Whom, heard: &Hearing, tap: &Tap) -> Result<End> {
                     let samples = std::slice::from_raw_parts(data.cast::<f32>(), samples);
                     if samples.iter().any(|s| s.abs() > 1e-5) {
                         last = Instant::now();
+                        heard.heard.store(true, Relaxed);
                     }
                     tap.push(samples.iter().copied(), 2, 1.0);
                 }

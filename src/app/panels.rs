@@ -362,6 +362,22 @@ impl App {
         }
     }
 
+    /// The equalizer's button and panel. Returns whether it was changed.
+    fn equalizer_button(&mut self, ui: &mut Ui) -> bool {
+        let ink = if self.settings.equalizer.on { p().accent } else { p().secondary };
+        let button = egui::Button::image(Icon::Equalizer.image(ink, 18.0)).frame(false).min_size(Vec2::splat(28.0));
+        let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let before = self.settings.equalizer;
+        let (button, _) =
+            egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, |ui| super::equalizer::menu(ui, &mut self.settings.equalizer));
+        clickable(button).on_hover_text("Equalizer");
+        let changed = self.settings.equalizer != before;
+        if changed {
+            self.player.status.equalizer.set(&self.settings.equalizer);
+        }
+        changed
+    }
+
     /// Volume, the queue and lyrics buttons, and the quality playing and chosen.
     fn output(&mut self, ui: &mut Ui, mood: Option<Color32>, actions: &mut Vec<Action>) {
         if let Some(now) = self.following.as_ref().and_then(|f| f.now.clone())
@@ -377,8 +393,12 @@ impl App {
             ui.add_space(6.0);
         }
         if self.following.is_some() {
-            // Its sound and quality are the other app's.
+            // Its quality and the rest are the other app's.
             self.view_buttons(ui, actions);
+            // On a website in this window, the equalizer is Nightglass's all the same.
+            if self.following.as_ref().is_some_and(|f| f.has_equalizer()) && self.equalizer_button(ui) {
+                self.settings.save(&self.data);
+            }
             return;
         }
         let status = self.player.status.clone();
@@ -404,17 +424,7 @@ impl App {
         if icon_button(ui, Icon::Mini, 18.0, p().secondary).on_hover_text("Mini player (Ctrl+M)").clicked() {
             actions.push(Action::Mini);
         }
-        let ink = if self.settings.equalizer.on { p().accent } else { p().secondary };
-        let button = egui::Button::image(Icon::Equalizer.image(ink, 18.0)).frame(false).min_size(Vec2::splat(28.0));
-        let config = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let before = self.settings.equalizer;
-        let (button, _) =
-            egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, |ui| super::equalizer::menu(ui, &mut self.settings.equalizer));
-        clickable(button).on_hover_text("Equalizer");
-        if self.settings.equalizer != before {
-            status.equalizer.set(&self.settings.equalizer);
-            save = true;
-        }
+        save |= self.equalizer_button(ui);
         for (open, icon, hint, action) in [(self.queue_open, Icon::Queue, "Queue", Action::Queue), (self.lyrics_open, Icon::Lyrics, "Lyrics", Action::Lyrics)] {
             if icon_button(ui, icon, 18.0, if open { p().accent } else { p().secondary }).on_hover_text(hint).clicked() {
                 actions.push(action);
